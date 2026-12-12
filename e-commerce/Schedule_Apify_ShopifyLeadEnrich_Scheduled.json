@@ -1,0 +1,45 @@
+{
+  "name": "Shopify Store Lead Enricher (35+ Apps + Outreach Hooks -> Sheets)",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "POST", "path": "enrich-shopify-leads" },
+      "id": "wh-4",
+      "name": "Webhook (Submit Domains)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/derko~shopify-store-leads-signals/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"storeDomains\": {{ JSON.stringify($json.body.domains || ['www.allbirds.com', 'www.colourpop.com']) }},\n  \"onlyShopify\": true,\n  \"minLeadScore\": 40\n}"
+      },
+      "id": "apify-4",
+      "name": "Enrich Shopify Stores Live",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "channel": "#agency-outbound-leads",
+        "text": "=:moneybag: *Qualified Shopify Lead:* {{ $json.domain }} (Score: {{ $json.leadScore }}/100)\nApps ({{ $json.appsCount }}): {{ $json.appsDetected.join(', ') }}\nEmails: {{ $json.emails.join(', ') }}\nOutreach Hook: {{ ($json.outreachHooks || [])[0] || 'Strong active store' }}"
+      },
+      "id": "slack-4",
+      "name": "Send Qualified Lead to Sales",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [800, 300]
+    }
+  ],
+  "connections": {
+    "Webhook (Submit Domains)": { "main": [[{ "node": "Enrich Shopify Stores Live", "type": "main", "index": 0 }]] },
+    "Enrich Shopify Stores Live": { "main": [[{ "node": "Send Qualified Lead to Sales", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

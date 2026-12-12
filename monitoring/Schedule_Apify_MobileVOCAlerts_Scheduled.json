@@ -1,0 +1,69 @@
+{
+  "name": "App Store & Google Play Churn/Bug Triage to Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 9 * * *" }] }
+      },
+      "id": "schedule-3",
+      "name": "Daily 09:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/derko~google-play-reviews-intel/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"appIds\": [\"com.openai.chatgpt\"],\n  \"countries\": [\"US\", \"GB\"],\n  \"maxRating\": 3,\n  \"onlyActionableSignals\": true,\n  \"onlyNew\": true,\n  \"stateKey\": \"n8n_gplay_voc\",\n  \"maxReviewsPerApp\": 100\n}"
+      },
+      "id": "apify-gp",
+      "name": "Fetch Actionable Google Play Reviews",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/derko~appstore-reviews-intel/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"appIds\": [\"6448311069\"],\n  \"countriesPreset\": \"top5\",\n  \"maxRating\": 3,\n  \"onlyActionableSignals\": true,\n  \"onlyNew\": true,\n  \"stateKey\": \"n8n_ios_voc\",\n  \"maxPagesPerApp\": 2\n}"
+      },
+      "id": "apify-ios",
+      "name": "Fetch Actionable Apple App Store Reviews",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 420]
+    },
+    {
+      "parameters": {
+        "channel": "#product-voc-alerts",
+        "text": "=:rotating_light: *{{ $json.rating }}★ Review* ({{ $json.appId }} | {{ $json.country }})\nSignals: `{{ $json.signals.join(', ') }}`\n{{ $json.content }}"
+      },
+      "id": "slack-3",
+      "name": "Post VOC Alert to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [800, 300]
+    }
+  ],
+  "connections": {
+    "Daily 09:00 UTC": {
+      "main": [[
+        { "node": "Fetch Actionable Google Play Reviews", "type": "main", "index": 0 },
+        { "node": "Fetch Actionable Apple App Store Reviews", "type": "main", "index": 0 }
+      ]]
+    },
+    "Fetch Actionable Google Play Reviews": { "main": [[{ "node": "Post VOC Alert to Slack", "type": "main", "index": 0 }]] },
+    "Fetch Actionable Apple App Store Reviews": { "main": [[{ "node": "Post VOC Alert to Slack", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

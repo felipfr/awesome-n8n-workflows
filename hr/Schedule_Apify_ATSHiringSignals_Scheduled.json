@@ -1,0 +1,60 @@
+{
+  "name": "Daily Multi-ATS Jobs Monitor (8 Platforms -> Slack & Sheets)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 8 * * 1-5" }] }
+      },
+      "id": "schedule-1",
+      "name": "Weekday 08:00 UTC Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/derko~ats-jobs-api/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"companies\": [\n    {\"ats\": \"greenhouse\", \"slug\": \"stripe\"},\n    {\"ats\": \"ashby\", \"slug\": \"linear\"},\n    {\"ats\": \"lever\", \"slug\": \"palantir\"}\n  ],\n  \"domains\": [\"anthropic.com\"],\n  \"remoteOnly\": false,\n  \"onlyNew\": true,\n  \"stateKey\": \"n8n_daily_ats\",\n  \"maxItems\": 200\n}"
+      },
+      "id": "apify-run-1",
+      "name": "Run Multi-ATS Jobs API (onlyNew)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [{ "value1": "={{ $json.jobId }}", "operation": "isNotEmpty" }]
+        }
+      },
+      "id": "filter-1",
+      "name": "Only If New Jobs Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [740, 300]
+    },
+    {
+      "parameters": {
+        "channel": "#hiring-signals",
+        "text": "=:briefcase: *New Role at {{ $json.company }}* ({{ $json.ats }})\n*{{ $json.title }}* | {{ $json.workMode }} | {{ $json.seniority }}\nLocation: {{ $json.location }}\nLink: {{ $json.url }}"
+      },
+      "id": "slack-1",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1000, 300]
+    }
+  ],
+  "connections": {
+    "Weekday 08:00 UTC Trigger": { "main": [[{ "node": "Run Multi-ATS Jobs API (onlyNew)", "type": "main", "index": 0 }]] },
+    "Run Multi-ATS Jobs API (onlyNew)": { "main": [[{ "node": "Only If New Jobs Found", "type": "main", "index": 0 }]] },
+    "Only If New Jobs Found": { "main": [[{ "node": "Notify Slack", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

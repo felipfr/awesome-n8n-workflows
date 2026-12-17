@@ -1,0 +1,270 @@
+{
+  "name": "Onyxcine PDF: Webhook Order to Tax Invoice PDF & Email Delivery",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "# Onyxcine B2B Tax Invoice PDF Pipeline\n\nAutomatically turns incoming Stripe/Shopify/webhook orders into print-ready A4 PDF invoices and emails them to customers—with zero Puppeteer OOM or Gotenberg Docker ops.\n\n## 2-Minute Setup (n8n 2.x & n8n Cloud Safe)\n1. Grab a free API key (**50 renders/month, no card**) at https://onyxcine.com/pdf#api-keys\n2. In **Render Tax Invoice PDF (Onyxcine API)**, create a **Generic Bearer Auth** credential (`YOUR_ONYXCINE_API_KEY`). *(Uses native n8n Credentials—no environment-variable injection required.)*\n3. In **Email Invoice PDF to Customer**, choose your **SMTP** credential and update `fromEmail` (`billing@yourdomain.com`).\n\n## Quick Webhook Test (`curl`)\n```bash\ncurl -X POST https://YOUR_N8N_WEBHOOK_URL \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"brandName\":\"Acme Studio LLC\",\"invoiceNumber\":\"INV-2026-101\",\"customerName\":\"Jane Doe\",\"customerEmail\":\"jane@example.com\",\"items\":[{\"description\":\"API Integration\",\"qty\":1,\"unitPrice\":149}]}'\n```",
+        "height": 360,
+        "width": 520,
+        "color": 6
+      },
+      "id": "sticky-overview",
+      "name": "Sticky Note - Overview & 2-Min Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-120, -280]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Intake & Payload Validation\n- Accepts JSON order payloads (`customerEmail`, `customerName`, `items[]`, optional `brandName`, `invoiceNumber`, `taxRate`, `discount`, `currency`).\n- Automatically sets UTC `issueDate` and +14-day `dueDate`.\n- Rejects malformed requests cleanly with **HTTP 400** before spending any PDF render credit.",
+        "height": 220,
+        "width": 480,
+        "color": 4
+      },
+      "id": "sticky-intake",
+      "name": "Sticky Note - 1. Intake & Validation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [440, -140]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Onyxcine PDF Render & Error Handling\n- Authenticates via **Bearer Auth** (`httpBearerAuth`) so it passes n8n 2.x (`N8N_BLOCK_ENV_ACCESS_IN_NODE`) and n8n Cloud security checks.\n- Outputs binary `invoicePdf` directly from `https://onyxcine.com/api/v1/pdf`.\n- `onError: continueErrorOutput` catches `401`/`402`/`503` (Onyxcine auto-refunds credits on `503 queue_busy`) and returns **HTTP 502 JSON**.",
+        "height": 220,
+        "width": 480,
+        "color": 5
+      },
+      "id": "sticky-render",
+      "name": "Sticky Note - 2. Onyxcine PDF Render & Error Handling",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [960, -140]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Email Delivery & Webhook Ack\n- Attaches the `invoicePdf` binary directly in **Send Email** (`typeVersion: 2.1`).\n- Swap the SMTP node anytime for Gmail, Google Drive archive, or Slack alerts.\n- Sends structured **HTTP 200 JSON** confirmation back to your store or Stripe webhook.",
+        "height": 220,
+        "width": 480,
+        "color": 3
+      },
+      "id": "sticky-delivery",
+      "name": "Sticky Note - 3. Email Delivery & Webhook Ack",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1480, -140]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "onyxcine-invoice-pdf",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "order-paid-webhook",
+      "name": "Order Paid Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 200]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rawItems = $input.all();\nconst results = [];\n\nfor (const item of rawItems) {\n  const root = item && item.json ? item.json : {};\n  const src = root.body && typeof root.body === 'object' && !Array.isArray(root.body) ? root.body : root;\n\n  const cleanStr = (v, fallback = '') => (typeof v === 'string' && v.trim() ? v.trim() : fallback);\n  const cleanNum = (v, fallback = 0) => {\n    const n = Number(v);\n    return Number.isFinite(n) ? n : fallback;\n  };\n\n  const customerEmail = cleanStr(src.customerEmail);\n  const customerName = cleanStr(src.customerName, 'Valued Customer');\n  const brandName = cleanStr(src.brandName, 'Northstar Creative LLC');\n  const invoiceNumber = cleanStr(src.invoiceNumber, `INV-${Date.now()}`);\n  const currency = cleanStr(src.currency, '$');\n  const status = cleanStr(src.status, 'DUE ON RECEIPT');\n  const accentColor = cleanStr(src.accentColor, '#1558C9');\n  const from = cleanStr(src.from, `${brandName}\\nbilling@yourdomain.com`);\n  const paymentUrl = cleanStr(src.paymentUrl, 'https://onyxcine.com/pdf');\n  const notes = cleanStr(src.notes, 'Thank you for your business.');\n  const taxRate = Math.max(0, cleanNum(src.taxRate, 0));\n  const discount = Math.max(0, cleanNum(src.discount, 0));\n\n  const now = new Date();\n  const due = new Date(now.getTime() + 14 * 86400000);\n  const issueDate = cleanStr(src.issueDate, now.toISOString().slice(0, 10));\n  const dueDate = cleanStr(src.dueDate, due.toISOString().slice(0, 10));\n\n  const rawLineItems = Array.isArray(src.items) ? src.items : [];\n  const validLineItems = [];\n  let invalidItemReason = '';\n\n  for (let i = 0; i < rawLineItems.length; i++) {\n    const row = rawLineItems[i];\n    if (!row || typeof row !== 'object') {\n      invalidItemReason = `Item at index ${i} must be an object.`;\n      break;\n    }\n    const description = cleanStr(row.description);\n    const qty = Number(row.qty);\n    const unitPrice = Number(row.unitPrice);\n    if (!description) {\n      invalidItemReason = `Item at index ${i} is missing a description.`;\n      break;\n    }\n    if (!Number.isFinite(qty) || qty <= 0) {\n      invalidItemReason = `Item '${description}' must have a positive qty.`;\n      break;\n    }\n    if (!Number.isFinite(unitPrice) || unitPrice < 0) {\n      invalidItemReason = `Item '${description}' must have a non-negative numeric unitPrice.`;\n      break;\n    }\n    validLineItems.push({ description, qty, unitPrice });\n  }\n\n  const atIdx = customerEmail.indexOf('@');\n  const dotAfterAt = atIdx > 0 ? customerEmail.indexOf('.', atIdx + 2) : -1;\n  const emailOk = Boolean(customerEmail && atIdx > 0 && dotAfterAt > atIdx + 1 && !/\\s/.test(customerEmail));\n\n  let validationError = '';\n  if (!emailOk) {\n    validationError = 'Valid customerEmail is required.';\n  } else if (rawLineItems.length === 0) {\n    validationError = 'Field items must be a non-empty array of { description, qty, unitPrice }.';\n  } else if (invalidItemReason) {\n    validationError = invalidItemReason;\n  }\n\n  const isValid = validationError === '';\n  const safeSlug = invoiceNumber.replace(/[^A-Za-z0-9._-]+/g, '-');\n  const fileName = `invoice-${safeSlug}.pdf`;\n\n  results.push({\n    json: {\n      isValid,\n      validationError,\n      customerEmail,\n      customerName,\n      invoiceNumber,\n      fileName,\n      pdfPayload: {\n        template: 'invoice',\n        data: {\n          brandName,\n          accentColor,\n          invoiceNumber,\n          status,\n          issueDate,\n          dueDate,\n          currency,\n          from,\n          to: `${customerName}\\n${customerEmail}`,\n          items: validLineItems,\n          taxRate,\n          discount,\n          paymentUrl,\n          notes,\n        },\n        options: {\n          format: 'a4',\n        },\n      },\n    },\n  });\n}\n\nreturn results;"
+      },
+      "id": "normalize-validate-order",
+      "name": "Normalize & Validate Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-valid",
+              "leftValue": "={{ $json.isValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-order-valid",
+      "name": "Order Payload Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [740, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'invalid_order_payload', message: $json.validationError }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "respond-400-invalid",
+      "name": "Respond 400 Invalid Order",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1000, 420]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://onyxcine.com/api/v1/pdf",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.pdfPayload) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "invoicePdf"
+            }
+          }
+        }
+      },
+      "id": "render-invoice-pdf",
+      "name": "Render Tax Invoice PDF (Onyxcine API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1000, 200],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'pdf_render_failed', invoiceNumber: $('Normalize & Validate Order').item.json.invoiceNumber, message: $json.error?.message || $json.message || 'Verify your Onyxcine Bearer Auth API key and available credits at https://onyxcine.com/pdf' }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "respond-502-error",
+      "name": "Respond 502 Render Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1280, 420]
+    },
+    {
+      "parameters": {
+        "fromEmail": "billing@yourdomain.com",
+        "toEmail": "={{ $('Normalize & Validate Order').item.json.customerEmail }}",
+        "subject": "=Invoice {{ $('Normalize & Validate Order').item.json.invoiceNumber }} — Payment Receipt / Statement",
+        "emailFormat": "text",
+        "text": "=Hi {{ $('Normalize & Validate Order').item.json.customerName }},\n\nAttached is your PDF tax invoice ({{ $('Normalize & Validate Order').item.json.invoiceNumber }}).\n\nThank you for your business!",
+        "options": {
+          "attachments": "invoicePdf"
+        }
+      },
+      "id": "email-invoice-pdf",
+      "name": "Email Invoice PDF to Customer",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1280, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, invoiceNumber: $('Normalize & Validate Order').item.json.invoiceNumber, sentTo: $('Normalize & Validate Order').item.json.customerEmail, fileName: $('Normalize & Validate Order').item.json.fileName }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-200-sent",
+      "name": "Respond 200 Invoice Sent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1540, 200]
+    }
+  ],
+  "connections": {
+    "Order Paid Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Validate Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Validate Order": {
+      "main": [
+        [
+          {
+            "node": "Order Payload Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order Payload Valid?": {
+      "main": [
+        [
+          {
+            "node": "Render Tax Invoice PDF (Onyxcine API)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render Tax Invoice PDF (Onyxcine API)": {
+      "main": [
+        [
+          {
+            "node": "Email Invoice PDF to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Render Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Invoice PDF to Customer": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Invoice Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

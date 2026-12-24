@@ -1,0 +1,790 @@
+{
+  "name": "Triage Public Telegram Channel Intel with Apify, OpenAI, Google Sheets, and Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Triage Public Telegram Channel Intel with Apify, OpenAI, Google Sheets, and Telegram\n\n### How it works\nThis workflow collects recent posts from public Telegram channels (`t.me/s/<channel>`) without MTProto or phone login, skips quiet days cleanly, scores and categorizes up to 25 posts in one OpenAI structured JSON call, logs every post to a deduplicated Google Sheet, and routes tiered Telegram alerts (instant high-signal alerts plus a separate daily digest).\n\n### Setup\n1. **Configure Inputs:** Open **1. Set Channels and Triage Config** to set `channels`, `maxMessages`, `lastNDays`, `focusTopics`, `alertMinScore`, `sheetDocumentId`, and `telegramChatId`.\n2. **Apify Bearer Auth:** Create a **Bearer Auth** credential in n8n using your token from [Apify Settings > Integrations](https://console.apify.com/settings/integrations) and select it in **2. Fetch Public Telegram Posts (Apify)**.\n3. **OpenAI Credential:** Connect your OpenAI API credential in **3. Triage and Score Posts (OpenAI)**.\n4. **Google Sheets Log:** Create a sheet tab named `Posts` with columns `Post Key`, `Channel`, `Posted At`, `Category`, `Relevance Score`, `Tier`, `Summary`, `Action Item`, `Views`, `Reactions`, `Post URL`, connect your Google Sheets credential in **4. Save Posts to Google Sheets**, and paste your spreadsheet ID into `sheetDocumentId`.\n5. **Telegram Bot Delivery:** Connect your Telegram Bot credential in **5a. Send High-Signal Alert (Telegram)** and **5b. Send Daily Digest (Telegram)**, and paste your target chat or channel ID into `telegramChatId`.\n\n### Customization\n- Adjust `alertMinScore` (default `80`) to tune the threshold between instant high-signal alerts (`>= alertMinScore`), daily digest items (`60-79`), and Sheets-only logs (`< 60`).\n- Quiet runs with zero matching posts stop cleanly at **No New Posts Today** without calling OpenAI or sending blank messages.\n- Actor docs and schema: [Telegram Channel Scraper](https://apify.com/ringtifetch/telegram-channel-scraper)",
+        "height": 880,
+        "width": 480
+      },
+      "id": "10000000-0000-4000-8000-000000000001",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Trigger, configure channels, and fetch Telegram posts\nRuns manually or daily at 8 AM, reads channels and triage thresholds from **1. Set Channels and Triage Config**, validates the request payload, and fetches public Telegram posts via Apify over plain HTTP.",
+        "height": 480,
+        "width": 1020,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000002",
+      "name": "Stage 1 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Normalize posts and guard quiet days\nKeeps message records only, builds a deterministic `postKey` (`channel/messageId`), caps the batch at 25 recent posts, and exits at **No New Posts Today** when no new posts match.",
+        "height": 480,
+        "width": 760,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000003",
+      "name": "Stage 2 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1160,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Score and categorize posts with OpenAI\nBatches up to 25 posts into a single OpenAI strict JSON schema call (`relevanceScore`, `category`, `summary`, `actionItem`), then merges scores back by `postKey` with safe fallbacks.",
+        "height": 480,
+        "width": 580,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000004",
+      "name": "Stage 3 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1960,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. Log to Google Sheets and send tiered Telegram alerts\nUpserts every scored post into Google Sheets by `Post Key`, then sends instant Telegram alerts for high-signal posts and a compact daily digest for qualified posts, guarded against empty payloads.",
+        "height": 580,
+        "width": 1320,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000005",
+      "name": "Stage 4 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2580,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        180,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000002",
+      "name": "Daily 8 AM Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        180,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-channels",
+              "name": "channels",
+              "type": "array",
+              "value": "[\"durov\", \"cointelegraph\", \"toncoin\"]"
+            },
+            {
+              "id": "cfg-max-messages",
+              "name": "maxMessages",
+              "type": "number",
+              "value": 15
+            },
+            {
+              "id": "cfg-last-n-days",
+              "name": "lastNDays",
+              "type": "number",
+              "value": 1
+            },
+            {
+              "id": "cfg-focus-topics",
+              "name": "focusTopics",
+              "type": "string",
+              "value": "Telegram platform updates, AI developer tools, crypto regulation, security incidents, and major product launches"
+            },
+            {
+              "id": "cfg-alert-min-score",
+              "name": "alertMinScore",
+              "type": "number",
+              "value": 80
+            },
+            {
+              "id": "cfg-sheet-id",
+              "name": "sheetDocumentId",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "cfg-telegram-chat-id",
+              "name": "telegramChatId",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000003",
+      "name": "1. Set Channels and Triage Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\n\nconst toList = (val) => {\n  if (Array.isArray(val)) return val.map((s) => String(s || '').trim()).filter(Boolean);\n  const str = String(val || '').trim();\n  if (!str) return [];\n  if (str.startsWith('[')) {\n    try {\n      const parsed = JSON.parse(str);\n      if (Array.isArray(parsed)) return parsed.map((s) => String(s || '').trim()).filter(Boolean);\n    } catch {}\n  }\n  return str.split(',').map((s) => s.trim()).filter(Boolean);\n};\n\nconst normalizeHandle = (item) => {\n  let s = String(item || '').trim();\n  s = s.replace(/^https?:\\/\\/(?:www\\.)?(?:t\\.me|telegram\\.me)\\/(?:s\\/)?/i, '');\n  s = s.split(/[/?#]/)[0] || '';\n  return s.replace(/^@+/, '').toLowerCase();\n};\n\nconst channels = [...new Set(toList(raw.channels).map(normalizeHandle).filter(Boolean))];\nif (channels.length === 0) {\n  throw new Error('Configure at least one public Telegram channel in \"1. Set Channels and Triage Config\".');\n}\n\nconst config = {\n  channels,\n  maxMessages: Math.min(100, Math.max(1, Math.round(Number(raw.maxMessages) || 15))),\n  lastNDays: Math.min(30, Math.max(1, Math.round(Number(raw.lastNDays) || 1))),\n  focusTopics: String(raw.focusTopics || 'Breaking news, product launches, security incidents, and market updates').trim(),\n  alertMinScore: Math.min(100, Math.max(60, Math.round(Number(raw.alertMinScore) || 80))),\n  sheetDocumentId: String(raw.sheetDocumentId || '').trim(),\n  telegramChatId: String(raw.telegramChatId || '').trim(),\n};\n\nconst actorInput = {\n  channels: config.channels,\n  maxMessages: config.maxMessages,\n  includeChannelInfo: false,\n  lastNDays: config.lastNDays,\n  includeServiceMessages: false,\n};\n\nreturn [{ json: { config, actorInput } }];"
+      },
+      "id": "20000000-0000-4000-8000-000000000004",
+      "name": "Build Apify Request Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/ringtifetch~telegram-channel-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.actorInput) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000005",
+      "name": "2. Fetch Public Telegram Posts (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        900,
+        300
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map((i) => i.json || {});\nconst seen = new Set();\nconst posts = [];\n\nfor (const r of items) {\n  if (r.recordType !== 'message' || r.isServiceMessage === true) continue;\n\n  const channel = String(r.postChannel || r.channelUsername || '').replace(/^@+/, '').toLowerCase().trim();\n  const messageId = Number(r.messageId);\n  if (!channel || !Number.isInteger(messageId) || messageId <= 0) continue;\n\n  const postKey = `${channel}/${messageId}`;\n  if (seen.has(postKey)) continue;\n  seen.add(postKey);\n\n  const rawText = String(r.text || '').replace(/\\s+/g, ' ').trim();\n  const previewTitle = r.linkPreview?.title ? `[Link: ${String(r.linkPreview.title).replace(/\\s+/g, ' ').trim()}]` : '';\n  const pollQuestion = r.poll?.question ? `[Poll: ${String(r.poll.question).replace(/\\s+/g, ' ').trim()}]` : '';\n  const combinedText = [rawText, previewTitle, pollQuestion].filter(Boolean).join(' ').trim();\n  if (!combinedText) continue;\n\n  const excerpt = combinedText.length > 450 ? `${combinedText.slice(0, 447)}...` : combinedText;\n  const views = Number.isFinite(Number(r.views)) ? Math.max(0, Math.round(Number(r.views))) : 0;\n  const reactionsTotal = Number.isFinite(Number(r.reactionsTotal)) ? Math.max(0, Math.round(Number(r.reactionsTotal))) : 0;\n  const commentsCount = Number.isFinite(Number(r.commentsCount)) ? Math.max(0, Math.round(Number(r.commentsCount))) : 0;\n  const tsMs = r.timestamp ? Date.parse(r.timestamp) : 0;\n\n  posts.push({\n    postKey,\n    channelUsername: channel,\n    messageId,\n    timestamp: r.timestamp || '',\n    tsMs: Number.isFinite(tsMs) ? tsMs : 0,\n    url: String(r.url || `https://t.me/${channel}/${messageId}`),\n    views,\n    reactionsTotal,\n    commentsCount,\n    mediaTypes: Array.isArray(r.mediaTypes) ? r.mediaTypes.slice(0, 5) : [],\n    hashtags: Array.isArray(r.hashtags) ? r.hashtags.slice(0, 8) : [],\n    excerpt,\n  });\n}\n\nposts.sort((a, b) => (b.tsMs - a.tsMs) || (b.views - a.views) || (b.messageId - a.messageId));\nconst capped = posts.slice(0, 25).map(({ tsMs, ...rest }) => rest);\n\nreturn [{ json: { count: capped.length, posts: capped } }];"
+      },
+      "id": "20000000-0000-4000-8000-000000000006",
+      "name": "Normalize and Cap Posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-posts",
+              "leftValue": "={{ $json.count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000007",
+      "name": "Has New Posts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1480,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000008",
+      "name": "No New Posts Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "text",
+        "operation": "response",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4.1-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "user",
+              "type": "text",
+              "content": "=Focus topics:\n{{ $(\"Build Apify Request Payload\").first().json.config.focusTopics }}\n\nHigh-signal alert threshold: {{ $(\"Build Apify Request Payload\").first().json.config.alertMinScore }}/100\n\nEvaluate every Telegram post below exactly once and preserve each postKey verbatim:\n{{ JSON.stringify($json.posts) }}"
+            }
+          ]
+        },
+        "simplify": true,
+        "builtInTools": {},
+        "options": {
+          "store": false,
+          "maxTokens": 4000,
+          "instructions": "You are an intelligence analyst triaging public Telegram channel posts. For each post, return an integer relevanceScore from 0 to 100 against the focus topics, choose one category (Breaking, Product, Market, or Noise), write one concise factual sentence for summary, and write one concrete actionItem (or 'Archive only' for Noise). Return strictly valid JSON matching the schema with one entry per postKey.",
+          "textFormat": {
+            "textOptions": {
+              "name": "telegram_intel_scores",
+              "type": "json_schema",
+              "strict": true,
+              "description": "Structured relevance scores, categories, summaries, and action items for Telegram channel posts.",
+              "schema": "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"results\"],\"properties\":{\"results\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":25,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"postKey\",\"relevanceScore\",\"category\",\"summary\",\"actionItem\"],\"properties\":{\"postKey\":{\"type\":\"string\",\"minLength\":1},\"relevanceScore\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":100},\"category\":{\"type\":\"string\",\"enum\":[\"Breaking\",\"Product\",\"Market\",\"Noise\"]},\"summary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":280},\"actionItem\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240}}}}}}"
+            }
+          }
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000009",
+      "name": "3. Triage and Score Posts (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        2040,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = $('Build Apify Request Payload').first().json.config;\nconst posts = $('Normalize and Cap Posts').first().json.posts || [];\nconst aiRaw = $input.first().json || {};\n\nlet parsed = null;\nconst outputTexts = Array.isArray(aiRaw.output)\n  ? aiRaw.output.flatMap((o) => (Array.isArray(o?.content) ? o.content.map((c) => c?.text) : []))\n  : [];\nconst candidates = [\n  aiRaw,\n  aiRaw.output_text,\n  aiRaw.text,\n  aiRaw.content?.[0]?.text,\n  ...outputTexts,\n  aiRaw.choices?.[0]?.message?.content,\n];\n\nfor (const candidate of candidates) {\n  if (!candidate) continue;\n  if (typeof candidate === 'object' && Array.isArray(candidate.results)) {\n    parsed = candidate;\n    break;\n  }\n  if (typeof candidate === 'string') {\n    try {\n      const obj = JSON.parse(candidate);\n      if (obj && Array.isArray(obj.results)) {\n        parsed = obj;\n        break;\n      }\n    } catch {}\n  }\n}\n\nconst scoreMap = new Map();\nfor (const row of (parsed?.results || [])) {\n  if (row && row.postKey) scoreMap.set(String(row.postKey).trim(), row);\n}\n\nconst validCategories = new Set(['Breaking', 'Product', 'Market', 'Noise']);\nconst alertMinScore = Math.min(100, Math.max(60, Number(config.alertMinScore) || 80));\nconst digestMinScore = 60;\n\nconst enriched = posts.map((p) => {\n  const ai = scoreMap.get(p.postKey) || {};\n  const relevanceScore = Number.isFinite(Number(ai.relevanceScore))\n    ? Math.max(0, Math.min(100, Math.round(Number(ai.relevanceScore))))\n    : 50;\n  const category = validCategories.has(ai.category) ? ai.category : 'Noise';\n  const isAlert = relevanceScore >= alertMinScore;\n  const isDigest = !isAlert && relevanceScore >= digestMinScore;\n  const tier = isAlert ? 'High-Signal' : (isDigest ? 'Digest' : 'Sheets Only');\n\n  const fallbackSummary = p.excerpt.length > 180 ? `${p.excerpt.slice(0, 177)}...` : p.excerpt;\n\n  return {\n    ...p,\n    relevanceScore,\n    category,\n    tier,\n    isAlert,\n    isDigest,\n    summary: String(ai.summary || fallbackSummary).replace(/\\s+/g, ' ').trim(),\n    actionItem: String(ai.actionItem || 'Review source post if relevant.').replace(/\\s+/g, ' ').trim(),\n    scoredAt: new Date().toISOString(),\n  };\n});\n\nenriched.sort((a, b) => (b.relevanceScore - a.relevanceScore) || (b.views - a.views));\n\nconst alertPosts = enriched.filter((p) => p.isAlert);\nconst digestPosts = enriched.filter((p) => p.isDigest);\n\nreturn [{\n  json: {\n    totalScored: enriched.length,\n    alertCount: alertPosts.length,\n    digestCount: digestPosts.length,\n    sheetsOnlyCount: enriched.length - alertPosts.length - digestPosts.length,\n    allPosts: enriched,\n    alertPosts,\n    digestPosts,\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000010",
+      "name": "Validate and Merge AI Scores",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const posts = $input.first().json.allPosts || [];\nreturn posts.map((p) => ({ json: p }));"
+      },
+      "id": "20000000-0000-4000-8000-000000000011",
+      "name": "Expand Posts for Google Sheets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2660,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Build Apify Request Payload').first().json.config.sheetDocumentId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "0",
+          "cachedResultName": "Posts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "Post Key"
+          ],
+          "value": {
+            "Post Key": "={{ $json.postKey }}",
+            "Channel": "={{ $json.channelUsername }}",
+            "Posted At": "={{ $json.timestamp }}",
+            "Category": "={{ $json.category }}",
+            "Relevance Score": "={{ $json.relevanceScore }}",
+            "Tier": "={{ $json.tier }}",
+            "Summary": "={{ $json.summary }}",
+            "Action Item": "={{ $json.actionItem }}",
+            "Views": "={{ $json.views }}",
+            "Reactions": "={{ $json.reactionsTotal }}",
+            "Post URL": "={{ $json.url }}"
+          },
+          "schema": [
+            {
+              "id": "Post Key",
+              "displayName": "Post Key",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Channel",
+              "displayName": "Channel",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Posted At",
+              "displayName": "Posted At",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Relevance Score",
+              "displayName": "Relevance Score",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tier",
+              "displayName": "Tier",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Summary",
+              "displayName": "Summary",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Action Item",
+              "displayName": "Action Item",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Views",
+              "displayName": "Views",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Reactions",
+              "displayName": "Reactions",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Post URL",
+              "displayName": "Post URL",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "useAppend": true
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000012",
+      "name": "4. Save Posts to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2900,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const summary = $('Validate and Merge AI Scores').first().json;\nconst alertPosts = summary.alertPosts || [];\nconst digestPosts = summary.digestPosts || [];\n\nconst esc = (val) => String(val || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst fmtCount = (n) => {\n  const num = Number(n) || 0;\n  if (num >= 1e6) return `${(num / 1e6).toFixed(1)}M`;\n  if (num >= 1e3) return `${(num / 1e3).toFixed(1)}K`;\n  return String(num);\n};\n\nconst buildMessage = (header, blocks, maxChars = 3900) => {\n  if (blocks.length === 0) return '';\n  let out = header;\n  let included = 0;\n  for (const block of blocks) {\n    const candidate = `${out}\\n\\n${block}`;\n    if (candidate.length > maxChars) break;\n    out = candidate;\n    included += 1;\n  }\n  const remaining = blocks.length - included;\n  if (remaining > 0) {\n    out += `\\n\\n...and ${remaining} more item(s) logged in Google Sheets.`;\n  }\n  return out;\n};\n\nconst alertBlocks = alertPosts.map((p) => [\n  `<b>[${esc(p.category)}] @${esc(p.channelUsername)}</b> | Score: <b>${p.relevanceScore}/100</b> (${fmtCount(p.views)} views, ${fmtCount(p.reactionsTotal)} reactions)`,\n  esc(p.summary),\n  `Action: <i>${esc(p.actionItem)}</i> | <a href=\"${esc(p.url)}\">Open post</a>`,\n].join('\\n'));\n\nconst digestBlocks = digestPosts.map((p) =>\n  `- <b>@${esc(p.channelUsername)}</b> [${esc(p.category)}, ${p.relevanceScore}/100]: ${esc(p.summary)} (<a href=\"${esc(p.url)}\">Post</a>)`\n);\n\nreturn [{\n  json: {\n    alertCount: alertPosts.length,\n    digestCount: digestPosts.length,\n    alertMessage: buildMessage(`<b>High-Signal Telegram Alerts (${alertPosts.length})</b>`, alertBlocks),\n    digestMessage: buildMessage(`<b>Daily Qualified Telegram Digest (${digestPosts.length})</b>`, digestBlocks),\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000013",
+      "name": "Build Tiered Telegram Payloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3140,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-alert",
+              "leftValue": "={{ $json.alertCount }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000014",
+      "name": "Has High-Signal Alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3380,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-digest",
+              "leftValue": "={{ $json.digestCount }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000015",
+      "name": "Has Digest Posts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3380,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Build Apify Request Payload').first().json.config.telegramChatId }}",
+        "text": "={{ $json.alertMessage }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000016",
+      "name": "5a. Send High-Signal Alert (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3660,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Build Apify Request Payload').first().json.config.telegramChatId }}",
+        "text": "={{ $json.digestMessage }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000017",
+      "name": "5b. Send Daily Digest (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3660,
+        440
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "1. Set Channels and Triage Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8 AM Schedule": {
+      "main": [
+        [
+          {
+            "node": "1. Set Channels and Triage Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Set Channels and Triage Config": {
+      "main": [
+        [
+          {
+            "node": "Build Apify Request Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Apify Request Payload": {
+      "main": [
+        [
+          {
+            "node": "2. Fetch Public Telegram Posts (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Fetch Public Telegram Posts (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Normalize and Cap Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize and Cap Posts": {
+      "main": [
+        [
+          {
+            "node": "Has New Posts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New Posts?": {
+      "main": [
+        [
+          {
+            "node": "3. Triage and Score Posts (OpenAI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No New Posts Today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Triage and Score Posts (OpenAI)": {
+      "main": [
+        [
+          {
+            "node": "Validate and Merge AI Scores",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and Merge AI Scores": {
+      "main": [
+        [
+          {
+            "node": "Expand Posts for Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Posts for Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "4. Save Posts to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Save Posts to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Build Tiered Telegram Payloads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Tiered Telegram Payloads": {
+      "main": [
+        [
+          {
+            "node": "Has High-Signal Alerts?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Has Digest Posts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has High-Signal Alerts?": {
+      "main": [
+        [
+          {
+            "node": "5a. Send High-Signal Alert (Telegram)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Has Digest Posts?": {
+      "main": [
+        [
+          {
+            "node": "5b. Send Daily Digest (Telegram)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

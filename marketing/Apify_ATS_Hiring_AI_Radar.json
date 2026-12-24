@@ -1,0 +1,854 @@
+{
+  "name": "Score ATS Hiring Signals and Tech Stack Leads with Apify, OpenAI, Google Sheets, and Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Score ATS Hiring Signals and Tech Stack Leads with Apify, OpenAI, Google Sheets, and Slack\n\n### How it works\nThis workflow monitors company job boards across Greenhouse, Lever, Ashby, Workable, SmartRecruiters, and Recruitee every morning over plain HTTP, pulls only newly opened roles using Apify incremental sync, scores hiring intent and detected tech stacks against your B2B ICP with OpenAI structured outputs, logs every role into a deduplicated Google Sheet, and routes tiered Slack alerts (instant VIP hiring signals plus a daily qualified digest).\n\n### Setup\n1. **Configure Watchlist & ICP:** Open **1. Set Target Accounts and ICP** to customize `targets` (`provider:slug`, board URLs, or company domains), `workplaceTypes`, `seniorityLevels`, `postedWithinDays`, `icpFocus`, `vipMinScore`, `sheetDocumentId`, `slackVipChannel`, and `slackDigestChannel`.\n2. **Apify Bearer Auth:** Create a **Bearer Auth** credential in n8n using your token from [Apify Settings > Integrations](https://console.apify.com/settings/integrations) and select it in **2. Fetch New ATS Jobs (Apify)**.\n3. **OpenAI Credential:** Connect your OpenAI API credential in **3. Score Hiring Intent (OpenAI)**.\n4. **Google Sheets CRM:** Create a sheet tab named `Hiring Signals` with columns `Job Key`, `Company`, `Job Title`, `ATS`, `Department`, `Seniority`, `Workplace`, `Location`, `Salary`, `Tech Stack`, `Intent Score`, `Tier`, `Buying Signal`, `Outreach Angle`, `Job URL`, connect your Google Sheets credential in **4. Save Jobs to Google Sheets**, and set `sheetDocumentId`.\n5. **Slack Alerts:** Connect your Slack OAuth2 credential in **5a. Send VIP Hiring Alert (Slack)** and **5b. Send Hiring Digest (Slack)**, and set `slackVipChannel` and `slackDigestChannel`.\n\n### Customization\n- Pass company domains (such as `ramp.com`) inside `targets` for automatic ATS detection across all 6 supported platforms.\n- The first run builds your baseline in Apify Key-Value Store `ats-jobs-sync-state`; later runs only return newly opened roles, and quiet days exit at **No New Hiring Signals Today**.\n- Actor docs and schema: [ATS Jobs & Hiring Signals Scraper](https://apify.com/ringtifetch/ats-jobs-scraper)",
+        "height": 880,
+        "width": 480
+      },
+      "id": "10000000-0000-4000-8000-000000000001",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Trigger, configure target accounts, and fetch ATS jobs\nStarts manually or daily at 8 AM, reads target boards, role filters, and ICP focus from **1. Set Target Accounts and ICP**, validates the request payload, and fetches newly opened roles from Apify.",
+        "height": 480,
+        "width": 1020,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000002",
+      "name": "Stage 1 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Normalize hiring signals and guard quiet days\nDeduplicates open job records by `jobKey`, formats salary ranges, tech stack tags, and hiring signal flags, caps the batch at 25 roles, and stops at **No New Hiring Signals Today** when no new roles appear.",
+        "height": 480,
+        "width": 760,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000003",
+      "name": "Stage 2 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1160,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Score hiring intent and draft outreach angles\nScores up to 25 open roles in one OpenAI strict JSON schema call (`intentScore`, `buyingSignal`, `outreachAngle`, `tier`), then merges results by `jobKey` with safe fallbacks.",
+        "height": 480,
+        "width": 580,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000004",
+      "name": "Stage 3 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1960,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. Log to Google Sheets and send tiered Slack alerts\nUpserts every scored role into Google Sheets by `Job Key`, then routes VIP hiring signals to an instant Slack alert channel and qualified roles to a daily digest channel with empty-message guards.",
+        "height": 580,
+        "width": 1320,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000005",
+      "name": "Stage 4 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2580,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        180,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000002",
+      "name": "Daily 8 AM Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        180,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-targets",
+              "name": "targets",
+              "type": "array",
+              "value": "[\"greenhouse:stripe\", \"ashby:linear\", \"ramp.com\"]"
+            },
+            {
+              "id": "cfg-workplace-types",
+              "name": "workplaceTypes",
+              "type": "array",
+              "value": "[]"
+            },
+            {
+              "id": "cfg-seniority-levels",
+              "name": "seniorityLevels",
+              "type": "array",
+              "value": "[\"Staff/Principal\", \"Manager\", \"Director\", \"VP\", \"C-Level\"]"
+            },
+            {
+              "id": "cfg-posted-days",
+              "name": "postedWithinDays",
+              "type": "number",
+              "value": 7
+            },
+            {
+              "id": "cfg-icp-focus",
+              "name": "icpFocus",
+              "type": "string",
+              "value": "B2B SaaS, AI, and fintech companies hiring senior engineering, data/AI, security, or revenue leaders that signal infrastructure expansion or enterprise go-to-market scaling."
+            },
+            {
+              "id": "cfg-vip-min-score",
+              "name": "vipMinScore",
+              "type": "number",
+              "value": 80
+            },
+            {
+              "id": "cfg-sheet-id",
+              "name": "sheetDocumentId",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "cfg-slack-vip",
+              "name": "slackVipChannel",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "cfg-slack-digest",
+              "name": "slackDigestChannel",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000003",
+      "name": "1. Set Target Accounts and ICP",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\n\nconst toList = (val) => {\n  if (Array.isArray(val)) return val.map((s) => String(s || '').trim()).filter(Boolean);\n  const str = String(val || '').trim();\n  if (!str) return [];\n  if (str.startsWith('[')) {\n    try {\n      const parsed = JSON.parse(str);\n      if (Array.isArray(parsed)) return parsed.map((s) => String(s || '').trim()).filter(Boolean);\n    } catch {}\n  }\n  return str.split(',').map((s) => s.trim()).filter(Boolean);\n};\n\nconst targets = [...new Set(toList(raw.targets))];\nif (targets.length === 0) {\n  throw new Error('Configure at least one ATS target in \"1. Set Target Accounts and ICP\" (e.g. greenhouse:stripe, ashby:linear, or ramp.com).');\n}\n\nconst validWorkplace = new Set(['remote', 'hybrid', 'onsite']);\nconst workplaceTypes = [...new Set(\n  toList(raw.workplaceTypes).map((w) => w.toLowerCase()).filter((w) => validWorkplace.has(w))\n)];\n\nconst seniorityCanonical = {\n  intern: 'Intern',\n  entry: 'Entry',\n  mid: 'Mid',\n  senior: 'Senior',\n  'staff/principal': 'Staff/Principal',\n  manager: 'Manager',\n  director: 'Director',\n  vp: 'VP',\n  'c-level': 'C-Level',\n};\nconst seniorityLevels = [...new Set(\n  toList(raw.seniorityLevels).map((s) => seniorityCanonical[s.toLowerCase()]).filter(Boolean)\n)];\n\nconst config = {\n  targets,\n  workplaceTypes,\n  seniorityLevels,\n  postedWithinDays: Math.min(365, Math.max(1, Math.round(Number(raw.postedWithinDays) || 7))),\n  icpFocus: String(raw.icpFocus || 'B2B technology companies hiring senior engineering, data, security, or sales leadership roles.').trim(),\n  vipMinScore: Math.min(100, Math.max(60, Math.round(Number(raw.vipMinScore) || 80))),\n  sheetDocumentId: String(raw.sheetDocumentId || '').trim(),\n  slackVipChannel: String(raw.slackVipChannel || '').trim(),\n  slackDigestChannel: String(raw.slackDigestChannel || '').trim(),\n};\n\nconst actorInput = {\n  targets: config.targets,\n  mode: 'jobs',\n  maxJobsPerCompany: 25,\n  includeDescription: false,\n  workplaceTypes: config.workplaceTypes,\n  seniorityLevels: config.seniorityLevels,\n  postedWithinDays: config.postedWithinDays,\n  syncWatchlist: 'daily-ats-hiring-ai-radar',\n  onlyNew: true,\n  includeClosed: false,\n};\n\nreturn [{ json: { config, actorInput } }];"
+      },
+      "id": "20000000-0000-4000-8000-000000000004",
+      "name": "Build Apify Request Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/ringtifetch~ats-jobs-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.actorInput) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000005",
+      "name": "2. Fetch New ATS Jobs (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        900,
+        300
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map((i) => i.json || {});\n\nconst fmtSalary = (sal) => {\n  if (!sal || typeof sal !== 'object') return 'Not listed';\n  const min = sal.min !== null && sal.min !== undefined && Number.isFinite(Number(sal.min)) ? Number(sal.min) : null;\n  const max = sal.max !== null && sal.max !== undefined && Number.isFinite(Number(sal.max)) ? Number(sal.max) : null;\n  if (min === null && max === null) return sal.rawText ? String(sal.rawText).trim() : 'Not listed';\n  const cur = String(sal.currency || 'USD').trim();\n  const interval = String(sal.interval || 'year').trim();\n  const fmtNum = (n) => (n >= 1000 && interval === 'year' ? `${Math.round(n / 1000)}K` : String(Math.round(n)));\n  const range = min !== null && max !== null ? `${fmtNum(min)}-${fmtNum(max)}` : fmtNum(min ?? max);\n  return `${cur} ${range}/${interval}`;\n};\n\nconst seen = new Set();\nconst jobs = [];\n\nfor (const r of items) {\n  if (r.recordType !== 'job' || !r.jobKey || r.changeStatus === 'closed') continue;\n  const jobKey = String(r.jobKey).trim();\n  if (!jobKey || seen.has(jobKey)) continue;\n  seen.add(jobKey);\n\n  const hs = r.hiringSignals && typeof r.hiringSignals === 'object' ? r.hiringSignals : {};\n  const signalFlags = [];\n  if (hs.isLeadershipHire) signalFlags.push('Leadership');\n  if (hs.mentionsAI) signalFlags.push('AI');\n  if (hs.mentionsEnterprise) signalFlags.push('Enterprise');\n  if (hs.isUrgentHiring) signalFlags.push('Urgent');\n  if (hs.hasEquityMentioned) signalFlags.push('Equity');\n  if (hs.isRemoteFriendly) signalFlags.push('Remote-Friendly');\n\n  const techStack = Array.isArray(r.detectedTechStack) ? r.detectedTechStack.slice(0, 8) : [];\n  const pubMs = r.publishedAt ? Date.parse(r.publishedAt) : 0;\n  const signalWeight = (hs.isLeadershipHire ? 4 : 0) + (hs.mentionsAI ? 2 : 0) + (hs.mentionsEnterprise ? 2 : 0) + (hs.isUrgentHiring ? 1 : 0);\n\n  jobs.push({\n    jobKey,\n    companyName: String(r.companyName || r.boardSlug || 'Unknown').trim(),\n    atsProvider: String(r.atsProvider || 'unknown').trim(),\n    title: String(r.title || 'Untitled Role').trim(),\n    normalizedDepartment: String(r.normalizedDepartment || r.department || 'Other').trim(),\n    seniority: String(r.seniority || 'Unknown').trim(),\n    workplaceType: String(r.workplaceType || 'unknown').trim(),\n    location: String(r.location || (Array.isArray(r.locations) && r.locations[0]) || 'Unknown').trim(),\n    salaryRange: fmtSalary(r.salary),\n    techStack,\n    techStackText: techStack.join(', '),\n    signalFlags,\n    isLeadershipHire: Boolean(hs.isLeadershipHire),\n    mentionsAI: Boolean(hs.mentionsAI),\n    mentionsEnterprise: Boolean(hs.mentionsEnterprise),\n    publishedAt: r.publishedAt || '',\n    url: String(r.url || r.applyUrl || '').trim(),\n    pubMs: Number.isFinite(pubMs) ? pubMs : 0,\n    signalWeight,\n  });\n}\n\njobs.sort((a, b) => (b.signalWeight - a.signalWeight) || (b.pubMs - a.pubMs));\nconst capped = jobs.slice(0, 25).map(({ pubMs, signalWeight, ...rest }) => rest);\n\nreturn [{ json: { count: capped.length, jobs: capped } }];"
+      },
+      "id": "20000000-0000-4000-8000-000000000006",
+      "name": "Normalize and Cap Hiring Signals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-jobs",
+              "leftValue": "={{ $json.count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000007",
+      "name": "Has New Hiring Signals?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1480,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000008",
+      "name": "No New Hiring Signals Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "text",
+        "operation": "response",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4.1-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "user",
+              "type": "text",
+              "content": "=Target B2B ICP focus:\n{{ $(\"Build Apify Request Payload\").first().json.config.icpFocus }}\n\nVIP intent threshold: {{ $(\"Build Apify Request Payload\").first().json.config.vipMinScore }}/100\n\nEvaluate every newly opened ATS role below exactly once and preserve each jobKey verbatim:\n{{ JSON.stringify($json.jobs) }}"
+            }
+          ]
+        },
+        "simplify": true,
+        "builtInTools": {},
+        "options": {
+          "store": false,
+          "maxTokens": 4000,
+          "instructions": "You are a B2B sales intelligence and recruiting analyst. Evaluate each open ATS job role against the target ICP using seniority, department, detected tech stack, compensation, and hiring signal flags. Return an integer intentScore (0-100), a concise 1-sentence buyingSignal explaining what the hire indicates, a practical 1-sentence outreachAngle referencing the role or tech stack, and tier (VIP, Qualified, or Watchlist). Return strictly valid JSON matching the schema with one entry per jobKey.",
+          "textFormat": {
+            "textOptions": {
+              "name": "ats_hiring_intent_scores",
+              "type": "json_schema",
+              "strict": true,
+              "description": "Structured B2B hiring intent scores, buying signals, and outreach angles for open ATS job postings.",
+              "schema": "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"results\"],\"properties\":{\"results\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":25,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"jobKey\",\"intentScore\",\"buyingSignal\",\"outreachAngle\",\"tier\"],\"properties\":{\"jobKey\":{\"type\":\"string\",\"minLength\":1},\"intentScore\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":100},\"buyingSignal\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":260},\"outreachAngle\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":280},\"tier\":{\"type\":\"string\",\"enum\":[\"VIP\",\"Qualified\",\"Watchlist\"]}}}}}}"
+            }
+          }
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000009",
+      "name": "3. Score Hiring Intent (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        2040,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = $('Build Apify Request Payload').first().json.config;\nconst jobs = $('Normalize and Cap Hiring Signals').first().json.jobs || [];\nconst aiRaw = $input.first().json || {};\n\nlet parsed = null;\nconst outputTexts = Array.isArray(aiRaw.output)\n  ? aiRaw.output.flatMap((o) => (Array.isArray(o?.content) ? o.content.map((c) => c?.text) : []))\n  : [];\nconst candidates = [\n  aiRaw,\n  aiRaw.output_text,\n  aiRaw.text,\n  aiRaw.content?.[0]?.text,\n  ...outputTexts,\n  aiRaw.choices?.[0]?.message?.content,\n];\n\nfor (const candidate of candidates) {\n  if (!candidate) continue;\n  if (typeof candidate === 'object' && Array.isArray(candidate.results)) {\n    parsed = candidate;\n    break;\n  }\n  if (typeof candidate === 'string') {\n    try {\n      const obj = JSON.parse(candidate);\n      if (obj && Array.isArray(obj.results)) {\n        parsed = obj;\n        break;\n      }\n    } catch {}\n  }\n}\n\nconst scoreMap = new Map();\nfor (const row of (parsed?.results || [])) {\n  if (row && row.jobKey) scoreMap.set(String(row.jobKey).trim(), row);\n}\n\nconst vipMinScore = Math.min(100, Math.max(60, Number(config.vipMinScore) || 80));\nconst qualifiedMinScore = 60;\n\nconst enriched = jobs.map((j) => {\n  const ai = scoreMap.get(j.jobKey) || {};\n  const intentScore = Number.isFinite(Number(ai.intentScore))\n    ? Math.max(0, Math.min(100, Math.round(Number(ai.intentScore))))\n    : 50;\n  const isVip = ai.tier === 'VIP' || intentScore >= vipMinScore;\n  const isQualified = !isVip && (ai.tier === 'Qualified' || intentScore >= qualifiedMinScore);\n  const tier = isVip ? 'VIP' : (isQualified ? 'Qualified' : 'Watchlist');\n\n  const stackHint = j.techStackText ? ` using ${j.techStack.slice(0, 3).join(', ')}` : '';\n  const fallbackSignal = `Hiring ${j.seniority} ${j.normalizedDepartment} role (${j.title})${stackHint}.`;\n  const fallbackAngle = `Reference ${j.companyName}'s new ${j.title} opening to align outreach with their ${j.normalizedDepartment} roadmap.`;\n\n  return {\n    ...j,\n    intentScore,\n    tier,\n    isVip,\n    isQualified,\n    buyingSignal: String(ai.buyingSignal || fallbackSignal).replace(/\\s+/g, ' ').trim(),\n    outreachAngle: String(ai.outreachAngle || fallbackAngle).replace(/\\s+/g, ' ').trim(),\n    scoredAt: new Date().toISOString(),\n  };\n});\n\nenriched.sort((a, b) => (b.intentScore - a.intentScore) || (Number(b.isLeadershipHire) - Number(a.isLeadershipHire)));\n\nconst vipJobs = enriched.filter((j) => j.isVip);\nconst digestJobs = enriched.filter((j) => j.isQualified);\n\nreturn [{\n  json: {\n    totalScored: enriched.length,\n    vipCount: vipJobs.length,\n    digestCount: digestJobs.length,\n    watchlistCount: enriched.length - vipJobs.length - digestJobs.length,\n    allJobs: enriched,\n    vipJobs,\n    digestJobs,\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000010",
+      "name": "Validate and Merge AI Scores",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const jobs = $input.first().json.allJobs || [];\nreturn jobs.map((j) => ({ json: j }));"
+      },
+      "id": "20000000-0000-4000-8000-000000000011",
+      "name": "Expand Jobs for Google Sheets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2660,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Build Apify Request Payload').first().json.config.sheetDocumentId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "0",
+          "cachedResultName": "Hiring Signals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "Job Key"
+          ],
+          "value": {
+            "Job Key": "={{ $json.jobKey }}",
+            "Company": "={{ $json.companyName }}",
+            "Job Title": "={{ $json.title }}",
+            "ATS": "={{ $json.atsProvider }}",
+            "Department": "={{ $json.normalizedDepartment }}",
+            "Seniority": "={{ $json.seniority }}",
+            "Workplace": "={{ $json.workplaceType }}",
+            "Location": "={{ $json.location }}",
+            "Salary": "={{ $json.salaryRange }}",
+            "Tech Stack": "={{ $json.techStackText }}",
+            "Intent Score": "={{ $json.intentScore }}",
+            "Tier": "={{ $json.tier }}",
+            "Buying Signal": "={{ $json.buyingSignal }}",
+            "Outreach Angle": "={{ $json.outreachAngle }}",
+            "Job URL": "={{ $json.url }}"
+          },
+          "schema": [
+            {
+              "id": "Job Key",
+              "displayName": "Job Key",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Job Title",
+              "displayName": "Job Title",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ATS",
+              "displayName": "ATS",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Department",
+              "displayName": "Department",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Seniority",
+              "displayName": "Seniority",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workplace",
+              "displayName": "Workplace",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Salary",
+              "displayName": "Salary",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tech Stack",
+              "displayName": "Tech Stack",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Intent Score",
+              "displayName": "Intent Score",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tier",
+              "displayName": "Tier",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Buying Signal",
+              "displayName": "Buying Signal",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outreach Angle",
+              "displayName": "Outreach Angle",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Job URL",
+              "displayName": "Job URL",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "useAppend": true
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000012",
+      "name": "4. Save Jobs to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2900,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const summary = $('Validate and Merge AI Scores').first().json;\nconst vipJobs = summary.vipJobs || [];\nconst digestJobs = summary.digestJobs || [];\n\nconst esc = (val) => String(val || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst escLinkLabel = (val) => esc(val).replace(/\\|/g, '/');\n\nconst buildMessage = (header, blocks, separator = '\\n\\n', maxChars = 3500) => {\n  if (blocks.length === 0) return '';\n  let out = header;\n  let included = 0;\n  for (const block of blocks) {\n    const candidate = `${out}${separator}${block}`;\n    if (candidate.length > maxChars) break;\n    out = candidate;\n    included += 1;\n  }\n  const remaining = blocks.length - included;\n  if (remaining > 0) {\n    out += `\\n\\n...and ${remaining} more role(s) logged in Google Sheets.`;\n  }\n  return out;\n};\n\nconst vipBlocks = vipJobs.map((j) => {\n  const titleLink = j.url ? `<${esc(j.url)}|${escLinkLabel(j.title)}>` : esc(j.title);\n  const stackPart = j.techStackText ? ` | Stack: ${esc(j.techStackText)}` : '';\n  const flagsPart = j.signalFlags.length > 0 ? ` [${esc(j.signalFlags.join(', '))}]` : '';\n  return [\n    `*${esc(j.companyName)}* | ${titleLink} (${esc(j.seniority)}, ${esc(j.normalizedDepartment)}, ${esc(j.workplaceType)})${flagsPart}`,\n    `Intent Score: *${j.intentScore}/100* | Salary: ${esc(j.salaryRange)}${stackPart}`,\n    `Buying signal: ${esc(j.buyingSignal)}`,\n    `Outreach angle: _${esc(j.outreachAngle)}_`,\n  ].join('\\n');\n});\n\nconst digestBlocks = digestJobs.map((j) => {\n  const titleLink = j.url ? `<${esc(j.url)}|${escLinkLabel(j.title)}>` : esc(j.title);\n  const stackPart = j.techStackText ? ` | Stack: ${esc(j.techStack.slice(0, 4).join(', '))}` : '';\n  return `- *${esc(j.companyName)}* (${j.intentScore}/100): ${titleLink} (${esc(j.seniority)}, ${esc(j.normalizedDepartment)}, ${esc(j.location)})${stackPart} | ${esc(j.buyingSignal)}`;\n});\n\nreturn [{\n  json: {\n    vipCount: vipJobs.length,\n    digestCount: digestJobs.length,\n    vipMessage: buildMessage(`*VIP ATS Hiring Signal Alerts (${vipJobs.length})*`, vipBlocks, '\\n\\n'),\n    digestMessage: buildMessage(`*Daily Qualified ATS Hiring Digest (${digestJobs.length})*`, digestBlocks, '\\n'),\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000013",
+      "name": "Build Tiered Slack Payloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3140,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-vip",
+              "leftValue": "={{ $json.vipCount }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000014",
+      "name": "Has VIP Hiring Signals?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3380,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-digest",
+              "leftValue": "={{ $json.digestCount }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000015",
+      "name": "Has Digest Hiring Signals?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3380,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Build Apify Request Payload').first().json.config.slackVipChannel }}"
+        },
+        "messageType": "text",
+        "text": "={{ $json.vipMessage }}",
+        "otherOptions": {
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000016",
+      "name": "5a. Send VIP Hiring Alert (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        3660,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Build Apify Request Payload').first().json.config.slackDigestChannel }}"
+        },
+        "messageType": "text",
+        "text": "={{ $json.digestMessage }}",
+        "otherOptions": {
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000017",
+      "name": "5b. Send Hiring Digest (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        3660,
+        440
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "1. Set Target Accounts and ICP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8 AM Schedule": {
+      "main": [
+        [
+          {
+            "node": "1. Set Target Accounts and ICP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Set Target Accounts and ICP": {
+      "main": [
+        [
+          {
+            "node": "Build Apify Request Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Apify Request Payload": {
+      "main": [
+        [
+          {
+            "node": "2. Fetch New ATS Jobs (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Fetch New ATS Jobs (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Normalize and Cap Hiring Signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize and Cap Hiring Signals": {
+      "main": [
+        [
+          {
+            "node": "Has New Hiring Signals?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New Hiring Signals?": {
+      "main": [
+        [
+          {
+            "node": "3. Score Hiring Intent (OpenAI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No New Hiring Signals Today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Score Hiring Intent (OpenAI)": {
+      "main": [
+        [
+          {
+            "node": "Validate and Merge AI Scores",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and Merge AI Scores": {
+      "main": [
+        [
+          {
+            "node": "Expand Jobs for Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Jobs for Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "4. Save Jobs to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Save Jobs to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Build Tiered Slack Payloads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Tiered Slack Payloads": {
+      "main": [
+        [
+          {
+            "node": "Has VIP Hiring Signals?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Has Digest Hiring Signals?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has VIP Hiring Signals?": {
+      "main": [
+        [
+          {
+            "node": "5a. Send VIP Hiring Alert (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Has Digest Hiring Signals?": {
+      "main": [
+        [
+          {
+            "node": "5b. Send Hiring Digest (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

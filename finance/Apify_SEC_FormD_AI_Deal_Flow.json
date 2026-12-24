@@ -1,0 +1,1648 @@
+{
+  "name": "Multi-Signal Startup Deal-Flow AI Agent (SEC Form D + ATS Hiring + Hacker News)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Multi-Signal Startup Deal-Flow AI Agent (SEC Form D + ATS Hiring + Hacker News)\n\n### How it works\nEvery morning at 8 AM, this workflow pulls newly filed US SEC Form D operating startup rounds (excluding pooled funds and amendments) via Apify, deduplicates against your Google Sheets CRM before AI spend, and caps the daily batch. For each unseen startup, a loop fans out in parallel to check live ATS hiring and tech stack plus Hacker News buzz. A LangChain AI Agent with an SEC Filing Detail HTTP tool synthesizes all three signals into a structured JSON ICP score, tier, and outreach draft, upserts to Google Sheets, and routes by tier: VIP deals pause for Slack approval before creating a Gmail draft, Qualified deals post to Slack, and Low deals log silently.\n\n### Setup\n1. **Configure Criteria:** Edit **1. Configure Deal-Flow Criteria** with target states, industries, funding thresholds, ICP description, `sheetDocumentId`, `slackVipChannel`, and `slackDigestChannel`.\n2. **Apify Bearer Auth:** Add an n8n **Bearer Auth** credential from Apify Settings > Integrations and select it in nodes **2a**, **3a**, and **3b**.\n3. **OpenAI, Sheets, Slack & Gmail:** Connect credentials in **OpenAI Chat Model**, Google Sheets (`Deals` tab, `gid=0`), Slack nodes, and **6b. Create Personalized Gmail Draft** (Form D omits emails, so **6b** saves a draft with `To:` blank for your rep or Apollo/Hunter).\n\n### Customization\n- Tune `vipAmountUsd`, `minimumIcpScore`, or `maxStartupsPerRun` in node **1**.\n- Swap Google Sheets for HubSpot or Airtable, or replace node **2a** with direct SEC EDGAR HTTP calls to self-host.",
+        "height": 860,
+        "width": 480
+      },
+      "id": "10000000-0000-4000-8000-000000000001",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 1: Trigger, Config & Pre-AI CRM Deduplication\nFetches newly filed operating startup Form D rounds and reads existing `Accession Number` rows from Google Sheets in parallel, filters valid Form D filings, keeps only brand-new deals via **Compare Datasets**, caps the batch size, and exits cleanly on quiet days.",
+        "height": 620,
+        "width": 1860,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000002",
+      "name": "Stage 1 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        20,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 2: Per-Startup Parallel Multi-Signal Enrichment & Run Digest\nLoops one unseen startup at a time, derives a clean company name and candidate domain, fans out in parallel to check live ATS hiring signals and Hacker News stories, merges all three sources into one unified dossier, and posts a completion digest when the loop finishes.",
+        "height": 780,
+        "width": 1460,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000003",
+      "name": "Stage 2 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1940,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 3: Deal Intelligence AI Agent & Deterministic Scoring\nRuns a native LangChain AI Agent with OpenAI Chat Model, Structured Output Parser, and an SEC Filing Detail HTTP tool to synthesize funding, hiring, and community signals, then enforces deterministic VIP rules and formats Slack and Gmail payloads.",
+        "height": 740,
+        "width": 880,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000004",
+      "name": "Stage 3 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3460,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 4: CRM Upsert, 3-Way Tier Routing & Slack HITL -> Gmail Draft\nLogs every multi-signal startup into Google Sheets, then splits deals via Switch: VIP deals pause for Slack human-in-the-loop approval before creating a Gmail draft and updating CRM status, Qualified deals alert Slack, and Low deals log quietly before looping to the next startup.",
+        "height": 860,
+        "width": 1480,
+        "color": 7
+      },
+      "id": "10000000-0000-4000-8000-000000000005",
+      "name": "Stage 4 Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4400,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        80,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000002",
+      "name": "Daily 8 AM Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        80,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-states",
+              "name": "states",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "cfg-industries",
+              "name": "industries",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "cfg-min-sold",
+              "name": "minAmountSoldUsd",
+              "type": "number",
+              "value": 500000
+            },
+            {
+              "id": "cfg-vip-usd",
+              "name": "vipAmountUsd",
+              "type": "number",
+              "value": 5000000
+            },
+            {
+              "id": "cfg-min-score",
+              "name": "minimumIcpScore",
+              "type": "number",
+              "value": 65
+            },
+            {
+              "id": "cfg-icp-desc",
+              "name": "icpDescription",
+              "type": "string",
+              "value": "US operating B2B SaaS, AI, developer tools, fintech, or healthcare tech startups raising Seed to Series B that are actively hiring engineering, security, or go-to-market roles."
+            },
+            {
+              "id": "cfg-max-startups",
+              "name": "maxStartupsPerRun",
+              "type": "number",
+              "value": 10
+            },
+            {
+              "id": "cfg-sheet-id",
+              "name": "sheetDocumentId",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "cfg-slack-vip",
+              "name": "slackVipChannel",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "cfg-slack-digest",
+              "name": "slackDigestChannel",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000003",
+      "name": "1. Configure Deal-Flow Criteria",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        320,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/ringtifetch~sec-edgar-filings-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ mode: 'formD', excludePooledInvestmentFunds: true, includeAmendments: false, lastNDays: 3, maxItems: 25, minAmountSoldUsd: Math.max(0, Number($json.minAmountSoldUsd) || 0), states: String($json.states || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean), industries: String($json.industries || '').split(',').map((s) => s.trim()).filter(Boolean) }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000004",
+      "name": "2a. Fetch SEC Form D Rounds",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        560,
+        240
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('1. Configure Deal-Flow Criteria').first().json.sheetDocumentId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "0",
+          "cachedResultName": "Deals"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000005",
+      "name": "2b. Read Existing Deals (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        560,
+        440
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-record-type",
+              "leftValue": "={{ $json.recordType }}",
+              "rightValue": "form_d",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-accession",
+              "leftValue": "={{ $json.accessionNumber }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000006",
+      "name": "Filter Valid Form D Rounds",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        240
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mergeByFields": {
+          "values": [
+            {
+              "field1": "accessionNumber",
+              "field2": "Accession Number"
+            }
+          ]
+        },
+        "resolve": "preferInput1",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000007",
+      "name": "Deduplicate Against CRM",
+      "type": "n8n-nodes-base.compareDatasets",
+      "typeVersion": 2.3,
+      "position": [
+        1040,
+        340
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "maxItems": "={{ Math.min(25, Math.max(1, Number($('1. Configure Deal-Flow Criteria').first().json.maxStartupsPerRun) || 10)) }}",
+        "keep": "firstItems"
+      },
+      "id": "20000000-0000-4000-8000-000000000008",
+      "name": "Cap Batch Size",
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        1260,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-unseen",
+              "leftValue": "={{ $json.accessionNumber }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000009",
+      "name": "Has New Unseen Startups?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1480,
+        340
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000010",
+      "name": "No New Rounds Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1700,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000011",
+      "name": "Loop Over New Startups",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2000,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "processedDeals",
+        "include": "allFields",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000012",
+      "name": "Aggregate Run Summary",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2260,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('1. Configure Deal-Flow Criteria').first().json.slackDigestChannel }}"
+        },
+        "messageType": "text",
+        "text": "=*SEC Form D Multi-Signal Deal-Flow Run Complete*\nProcessed *{{ $json.processedDeals.length }}* newly filed operating startup(s) across SEC Form D, live ATS job boards, and Hacker News.\nAll multi-signal scores are logged in your Google Sheets Deals CRM.",
+        "otherOptions": {
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000013",
+      "name": "7. Post Daily Run Digest (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        2520,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "includeOtherFields": true,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "derive-clean-name",
+              "name": "cleanCompanyName",
+              "type": "string",
+              "value": "={{ String($json.companyName || '').replace(/,?\\s*\\b(inc|incorporated|llc|l\\.l\\.c|ltd|limited|corp|corporation|co|company|holdings?|group|lp|l\\.p|llp|pllc|pc|p\\.c|pbc|b\\.v|gmbh)\\b\\.?/gi, '').replace(/[^a-zA-Z0-9\\s&-]/g, ' ').replace(/\\s+/g, ' ').trim() || String($json.companyName || '').trim() }}"
+            },
+            {
+              "id": "derive-candidate-domain",
+              "name": "candidateDomain",
+              "type": "string",
+              "value": "={{ (String($json.companyName || '').replace(/,?\\s*\\b(inc|incorporated|llc|l\\.l\\.c|ltd|limited|corp|corporation|co|company|holdings?|group|lp|l\\.p|llp|pllc|pc|p\\.c|pbc|b\\.v|gmbh)\\b\\.?/gi, '').toLowerCase().replace(/[^a-z0-9]/g, '') || 'unknown') + '.com' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000014",
+      "name": "Derive Enrichment Queries",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2260,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/ringtifetch~ats-jobs-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ mode: 'companies_summary', targets: [$json.candidateDomain] }) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000015",
+      "name": "3a. Check Live ATS Hiring Signals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2520,
+        460
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/ringtifetch~hacker-news-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ feeds: [], searchQueries: [$json.cleanCompanyName], searchContentType: 'story', lastNDays: 180, maxSearchResults: 5 }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000016",
+      "name": "3b. Check Hacker News Buzz",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2520,
+        660
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "hnStories",
+        "include": "allFields",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000017",
+      "name": "Aggregate HN Stories",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2760,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "numberInputs": 3,
+        "options": {
+          "clashHandling": {
+            "values": {
+              "resolveClash": "preferInput1"
+            }
+          },
+          "includeUnpaired": true
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000018",
+      "name": "Merge Startup Signals",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        3000,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const merged = $input.first()?.json || {};\nconst derived = typeof $ === 'function' ? ($('Derive Enrichment Queries').first()?.json || {}) : {};\nconst base = merged.accessionNumber ? merged : { ...derived, ...merged };\n\nconst fmtUsd = (val) => {\n  if (val === null || val === undefined || val === '' || !Number.isFinite(Number(val))) return 'N/A';\n  const n = Number(val);\n  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;\n  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;\n  if (n >= 1e3) return `$${Math.round(n / 1e3)}K`;\n  return `$${n.toLocaleString('en-US')}`;\n};\n\nconst amountSoldUsd = Number.isFinite(Number(base.amountSoldUsd)) ? Math.max(0, Number(base.amountSoldUsd)) : 0;\nconst totalOfferingUsd = base.totalOfferingUsd !== null && base.totalOfferingUsd !== undefined && Number.isFinite(Number(base.totalOfferingUsd)) ? Math.max(0, Number(base.totalOfferingUsd)) : null;\nconst totalOfferingFormatted = base.isIndefiniteOffering ? 'Indefinite' : fmtUsd(totalOfferingUsd);\n\nconst location = [base.issuerCity, base.issuerState || base.issuerCountry].filter(Boolean).join(', ') || 'Unknown';\nconst executive = base.primaryExecutiveName\n  ? (base.primaryExecutiveTitle ? `${base.primaryExecutiveName} (${base.primaryExecutiveTitle})` : String(base.primaryExecutiveName))\n  : 'Not listed';\n\nconst hasAts = Boolean(\n  !merged.error &&\n  merged.atsProvider &&\n  (Number.isFinite(Number(merged.totalJobs)) || Number.isFinite(Number(merged.matchedJobs)))\n);\n\nconst openRolesCount = hasAts ? Math.max(0, Math.round(Number(merged.totalJobs ?? merged.matchedJobs) || 0)) : 0;\nconst remoteJobsCount = hasAts ? Math.max(0, Math.round(Number(merged.remoteJobsCount) || 0)) : 0;\nconst atsProvider = hasAts ? String(merged.atsProvider).trim() : 'None detected';\nconst atsBoardUrl = hasAts && merged.boardUrl ? String(merged.boardUrl).trim() : '';\nconst topTechStack = hasAts && Array.isArray(merged.topTechStack)\n  ? merged.topTechStack.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 10)\n  : [];\nconst sampleJobTitles = hasAts && Array.isArray(merged.sampleJobTitles)\n  ? merged.sampleJobTitles.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 5)\n  : [];\nconst leadershipHiresCount = hasAts ? Math.max(0, Math.round(Number(merged.hiringSignalsSummary?.leadershipHiresCount) || 0)) : 0;\nconst aiHiringCount = hasAts ? Math.max(0, Math.round(Number(merged.hiringSignalsSummary?.aiHiringCount) || 0)) : 0;\n\nconst rawHn = Array.isArray(merged.hnStories) ? merged.hnStories : [];\nconst validHn = rawHn\n  .filter((s) => s && typeof s === 'object' && !s.error && s.recordType === 'story' && String(s.title || '').trim())\n  .map((s) => ({\n    title: String(s.title).trim(),\n    points: Number.isFinite(Number(s.points)) ? Math.max(0, Math.round(Number(s.points))) : 0,\n    commentsCount: Number.isFinite(Number(s.commentsCount)) ? Math.max(0, Math.round(Number(s.commentsCount))) : 0,\n    hnUrl: String(s.hnUrl || s.url || '').trim(),\n    createdAt: s.createdAt ? String(s.createdAt) : '',\n  }))\n  .sort((a, b) => (b.points - a.points) || (b.commentsCount - a.commentsCount));\n\nconst hnStoryCount = validHn.length;\nconst hnTotalPoints = validHn.reduce((sum, s) => sum + s.points, 0);\nconst hnTopTitle = validHn[0]?.title || '';\nconst hnTopUrl = validHn[0]?.hnUrl || '';\nconst hnTopPoints = validHn[0]?.points || 0;\n\nreturn [{\n  json: {\n    accessionNumber: String(base.accessionNumber || '').trim(),\n    cik: String(base.cik || '').trim(),\n    companyName: String(base.companyName || 'Unknown').trim(),\n    cleanCompanyName: String(base.cleanCompanyName || base.companyName || 'Unknown').trim(),\n    candidateDomain: String(base.candidateDomain || '').trim(),\n    filingDate: String(base.filingDate || '').trim(),\n    industryGroup: String(base.industryGroup || 'Other').trim(),\n    revenueRange: String(base.revenueRange || 'Not disclosed').trim(),\n    location,\n    amountSoldUsd,\n    amountSoldFormatted: fmtUsd(amountSoldUsd),\n    totalOfferingUsd,\n    totalOfferingFormatted,\n    totalInvestors: Number.isFinite(Number(base.totalInvestors)) ? Number(base.totalInvestors) : null,\n    executive,\n    federalExemptions: Array.isArray(base.federalExemptions) ? base.federalExemptions : [],\n    securityTypes: Array.isArray(base.securityTypes) ? base.securityTypes : [],\n    isRule506c: Boolean(base.fundingSignals?.isRule506cGeneralSolicitation),\n    isLargeRound10MPlus: Boolean(base.fundingSignals?.isLargeRound10MPlus),\n    filingUrl: String(base.filingUrl || '').trim(),\n    openRolesCount,\n    remoteJobsCount,\n    atsProvider,\n    atsBoardUrl,\n    topTechStack,\n    topTechStackText: topTechStack.join(', ') || 'None detected',\n    sampleJobTitles,\n    leadershipHiresCount,\n    aiHiringCount,\n    hnStoryCount,\n    hnTotalPoints,\n    hnTopTitle,\n    hnTopUrl,\n    hnTopPoints,\n    hnStoriesSummary: validHn.slice(0, 3),\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000019",
+      "name": "Assemble Unified Startup Dossier",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3220,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Evaluate this newly funded SEC Form D operating startup using all three signal sources (SEC Form D filing, live ATS hiring summary, and Hacker News community buzz).\n\nTarget ICP:\n{{ $('1. Configure Deal-Flow Criteria').first().json.icpDescription }}\n\nThresholds:\n- Minimum Qualified ICP Score: {{ $('1. Configure Deal-Flow Criteria').first().json.minimumIcpScore }}\n- VIP Funding Threshold (USD): {{ $('1. Configure Deal-Flow Criteria').first().json.vipAmountUsd }}\n\nUnified Startup Dossier (JSON):\n{{ JSON.stringify($json) }}\n\nInstructions:\n1. Score icpScore from 0 to 100 based on ICP fit, funding scale, live hiring momentum, detected tech stack, and developer traction.\n2. Assign fitTier as VIP, Qualified, or Low.\n3. Write concise factual summaries for fundingAnalysis, hiringAndCommunitySignals, and slackSummary.\n4. Write a concise personalized outreachSubject and outreachBody addressed to the listed executive referencing real signals from the dossier.\n5. Only call SEC Filing Detail Tool if the filingUrl is needed to clarify the issuer before scoring.",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are a B2B revenue operations and startup deal-flow analyst. Synthesize official SEC Form D filings, live ATS hiring signals, and Hacker News launches into accurate ICP scores and practical outreach drafts. Never fabricate job counts, tech stacks, or Hacker News posts that are not present in the startup dossier. Return strictly valid JSON matching the required schema."
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000020",
+      "name": "4. Deal Intelligence AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        3680,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000021",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3520,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "schemaType": "fromJson",
+        "jsonSchemaExample": "{\n  \"icpScore\": 84,\n  \"fitTier\": \"VIP\",\n  \"fundingAnalysis\": \"Raised $6.50M under Rule 506(b) in Technology (San Francisco, CA), consistent with a Seed or Series A operating startup.\",\n  \"hiringAndCommunitySignals\": \"Actively hiring 12 open roles on Ashby (TypeScript, Python, Kubernetes) with a Show HN launch earning 145 points.\",\n  \"outreachSubject\": \"Congrats on the $6.50M round and engineering ramp at Acme AI\",\n  \"outreachBody\": \"Hi Jane,\\n\\nCongrats on Acme AI's $6.50M Form D filing and the recent Show HN launch. Saw your team is hiring across TypeScript and Kubernetes roles right now.\\n\\nWould love to share how similar post-Seed engineering teams speed up onboarding while scaling. Open to a brief 15-minute chat next week?\",\n  \"slackSummary\": \"High-fit Series A AI startup ($6.50M raised, 12 Ashby roles, 145 HN pts) scaling engineering.\"\n}"
+      },
+      "id": "20000000-0000-4000-8000-000000000022",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        3740,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Fetch the official SEC EDGAR filing index page (filingUrl) or public company homepage when you need extra context about a newly funded Form D startup before scoring.",
+        "method": "GET",
+        "url": "={{ $fromAI('url', 'Full HTTPS URL to fetch, such as the startup SEC EDGAR filingUrl from the dossier', 'string') }}",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8nDealFlowResearchAgent/1.0 (ops@example.com)"
+            }
+          ]
+        },
+        "optimizeResponse": true,
+        "responseType": "html",
+        "cssSelector": "body",
+        "onlyContent": true,
+        "truncateResponse": true,
+        "maxLength": 4000,
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000023",
+      "name": "SEC Filing Detail Tool",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.3,
+      "position": [
+        3960,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = $('1. Configure Deal-Flow Criteria').first()?.json || {};\nconst dossier = $('Assemble Unified Startup Dossier').first()?.json || {};\nconst raw = $input.first()?.json || {};\n\nconst parseCandidate = (val) => {\n  if (!val) return null;\n  if (typeof val === 'object' && !Array.isArray(val)) return val;\n  if (typeof val === 'string') {\n    const stripped = val.trim().replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '');\n    try {\n      const obj = JSON.parse(stripped);\n      if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;\n    } catch {}\n  }\n  return null;\n};\n\nconst ai = parseCandidate(raw.output) || (raw.icpScore !== undefined ? raw : {}) || {};\n\nconst vipAmountUsd = Math.max(100000, Number(config.vipAmountUsd) || 5000000);\nconst minimumIcpScore = Math.min(100, Math.max(0, Number(config.minimumIcpScore) || 65));\nconst icpScore = Number.isFinite(Number(ai.icpScore))\n  ? Math.max(0, Math.min(100, Math.round(Number(ai.icpScore))))\n  : 50;\n\nconst amountSoldUsd = Number.isFinite(Number(dossier.amountSoldUsd)) ? Number(dossier.amountSoldUsd) : 0;\nconst openRolesCount = Number.isFinite(Number(dossier.openRolesCount)) ? Number(dossier.openRolesCount) : 0;\nconst hnStoryCount = Number.isFinite(Number(dossier.hnStoryCount)) ? Number(dossier.hnStoryCount) : 0;\nconst hnTotalPoints = Number.isFinite(Number(dossier.hnTotalPoints)) ? Number(dossier.hnTotalPoints) : 0;\n\nconst isVip =\n  ai.fitTier === 'VIP' ||\n  icpScore >= 85 ||\n  amountSoldUsd >= vipAmountUsd ||\n  (amountSoldUsd >= 1000000 && openRolesCount >= 5);\nconst isQualified = !isVip && (ai.fitTier === 'Qualified' || icpScore >= minimumIcpScore);\nconst fitTier = isVip ? 'VIP' : (isQualified ? 'Qualified' : 'Low');\n\nconst companyName = String(dossier.companyName || 'Unknown Startup').trim();\nconst amountSoldFormatted = String(dossier.amountSoldFormatted || 'N/A');\nconst totalOfferingFormatted = String(dossier.totalOfferingFormatted || 'N/A');\nconst industryGroup = String(dossier.industryGroup || 'Other');\nconst location = String(dossier.location || 'Unknown');\nconst executive = String(dossier.executive || 'Not listed');\nconst atsProvider = String(dossier.atsProvider || 'None detected');\nconst topTechStackText = String(dossier.topTechStackText || 'None detected');\nconst filingUrl = String(dossier.filingUrl || '').trim();\n\nconst fallbackHiringSignal = [\n  openRolesCount > 0 ? `${openRolesCount} open role(s) on ${atsProvider} (Stack: ${topTechStackText})` : 'No public ATS board detected',\n  hnStoryCount > 0 ? `${hnStoryCount} HN story mention(s) (${hnTotalPoints} total pts)` : 'No recent HN stories',\n].join('; ');\n\nconst fundingAnalysis = String(ai.fundingAnalysis || `${companyName} reported ${amountSoldFormatted} sold out of ${totalOfferingFormatted} in ${industryGroup} (${location}).`).trim();\nconst hiringAndCommunitySignals = String(ai.hiringAndCommunitySignals || fallbackHiringSignal).trim();\nconst slackSummary = String(ai.slackSummary || `${companyName} (${icpScore}/100, ${fitTier}): ${amountSoldFormatted} raised, ${openRolesCount} open ATS role(s), ${hnStoryCount} HN mention(s).`).trim();\nconst outreachSubject = String(ai.outreachSubject || `Congrats on the ${amountSoldFormatted} round at ${dossier.cleanCompanyName || companyName}`).trim().slice(0, 180);\nconst execFirst = executive !== 'Not listed' ? executive.split(' ')[0] : 'there';\nconst outreachBody = String(ai.outreachBody || `Hi ${execFirst},\\n\\nCongrats on ${dossier.cleanCompanyName || companyName}'s recent ${amountSoldFormatted} SEC Form D round. We noticed your team is based in ${location} and would love to connect as you scale post-funding.\\n\\nOpen to a quick 15-minute intro next week?`).trim();\n\nconst esc = (val) => String(val || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst escLabel = (val) => esc(val).replace(/\\|/g, '/');\nconst filingLink = filingUrl ? `<${esc(filingUrl)}|SEC Filing>` : 'SEC Filing N/A';\nconst hnLine = hnStoryCount > 0\n  ? (dossier.hnTopUrl ? `${hnStoryCount} stories (${hnTotalPoints} pts) | Top: <${esc(dossier.hnTopUrl)}|${escLabel(dossier.hnTopTitle)}>` : `${hnStoryCount} stories (${hnTotalPoints} pts)`)\n  : 'No recent HN stories';\nconst atsLine = openRolesCount > 0\n  ? `${openRolesCount} open roles (${esc(atsProvider)}) | Stack: ${esc(topTechStackText)}`\n  : 'No public ATS board detected';\n\nconst slackVipMessage = [\n  `*VIP Deal Approval Needed: ${esc(companyName)}* (ICP *${icpScore}/100*)`,\n  `*Round:* ${esc(amountSoldFormatted)} sold / ${esc(totalOfferingFormatted)} offering | ${esc(industryGroup)} | ${esc(location)}`,\n  `*Executive:* ${esc(executive)} | ${filingLink}`,\n  `*ATS Hiring:* ${atsLine}`,\n  `*Hacker News:* ${hnLine}`,\n  `*Agent Summary:* ${esc(slackSummary)}`,\n  `*Draft Subject:* ${esc(outreachSubject)}`,\n  `*Draft Preview:*\\n>${esc(outreachBody).replace(/\\n/g, '\\n>')}`,\n].join('\\n');\n\nconst slackQualifiedMessage = [\n  `*Qualified Form D Deal: ${esc(companyName)}* (ICP *${icpScore}/100*)`,\n  `${esc(amountSoldFormatted)} sold / ${esc(totalOfferingFormatted)} | ${esc(industryGroup)} (${esc(location)}) | Exec: ${esc(executive)} | ${filingLink}`,\n  `ATS: ${atsLine} | HN: ${hnLine}`,\n  `Summary: ${esc(slackSummary)}`,\n].join('\\n');\n\nconst outreachStatus = fitTier === 'VIP' ? 'Pending Review' : (fitTier === 'Qualified' ? 'Slack Alerted' : 'Logged Only');\n\nreturn [{\n  json: {\n    ...dossier,\n    icpScore,\n    fitTier,\n    isVip,\n    isQualified,\n    fundingAnalysis,\n    hiringAndCommunitySignals,\n    slackSummary,\n    outreachSubject,\n    outreachBody,\n    outreachStatus,\n    slackVipMessage,\n    slackQualifiedMessage,\n    scoredAt: new Date().toISOString(),\n  }\n}];"
+      },
+      "id": "20000000-0000-4000-8000-000000000024",
+      "name": "Normalize Agent Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4160,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('1. Configure Deal-Flow Criteria').first().json.sheetDocumentId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "0",
+          "cachedResultName": "Deals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "Accession Number"
+          ],
+          "value": {
+            "Accession Number": "={{ $json.accessionNumber }}",
+            "Company": "={{ $json.companyName }}",
+            "Filing Date": "={{ $json.filingDate }}",
+            "Amount Sold (USD)": "={{ $json.amountSoldUsd }}",
+            "Total Offering": "={{ $json.totalOfferingFormatted }}",
+            "Industry": "={{ $json.industryGroup }}",
+            "Location": "={{ $json.location }}",
+            "Executive": "={{ $json.executive }}",
+            "Open ATS Roles": "={{ $json.openRolesCount }}",
+            "ATS Provider": "={{ $json.atsProvider }}",
+            "Tech Stack": "={{ $json.topTechStackText }}",
+            "HN Stories": "={{ $json.hnStoryCount }}",
+            "HN Points": "={{ $json.hnTotalPoints }}",
+            "ICP Score": "={{ $json.icpScore }}",
+            "Fit Tier": "={{ $json.fitTier }}",
+            "Funding Analysis": "={{ $json.fundingAnalysis }}",
+            "Hiring & HN Signals": "={{ $json.hiringAndCommunitySignals }}",
+            "Outreach Subject": "={{ $json.outreachSubject }}",
+            "Outreach Status": "={{ $json.outreachStatus }}",
+            "SEC Filing URL": "={{ $json.filingUrl }}"
+          },
+          "schema": [
+            {
+              "id": "Accession Number",
+              "displayName": "Accession Number",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Filing Date",
+              "displayName": "Filing Date",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Amount Sold (USD)",
+              "displayName": "Amount Sold (USD)",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total Offering",
+              "displayName": "Total Offering",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Industry",
+              "displayName": "Industry",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Executive",
+              "displayName": "Executive",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Open ATS Roles",
+              "displayName": "Open ATS Roles",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ATS Provider",
+              "displayName": "ATS Provider",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tech Stack",
+              "displayName": "Tech Stack",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "HN Stories",
+              "displayName": "HN Stories",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "HN Points",
+              "displayName": "HN Points",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ICP Score",
+              "displayName": "ICP Score",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Fit Tier",
+              "displayName": "Fit Tier",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Funding Analysis",
+              "displayName": "Funding Analysis",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Hiring & HN Signals",
+              "displayName": "Hiring & HN Signals",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outreach Subject",
+              "displayName": "Outreach Subject",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outreach Status",
+              "displayName": "Outreach Status",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SEC Filing URL",
+              "displayName": "SEC Filing URL",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "useAppend": true
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000025",
+      "name": "5. Upsert Startup to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4460,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-vip",
+                    "leftValue": "={{ $('Normalize Agent Verdict').first().json.fitTier }}",
+                    "rightValue": "VIP",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "VIP"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-qualified",
+                    "leftValue": "={{ $('Normalize Agent Verdict').first().json.fitTier }}",
+                    "rightValue": "Qualified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Qualified"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-low",
+                    "leftValue": "={{ $('Normalize Agent Verdict').first().json.fitTier }}",
+                    "rightValue": "Low",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Low"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000026",
+      "name": "Route by Deal Tier",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        4700,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('1. Configure Deal-Flow Criteria').first().json.slackVipChannel }}"
+        },
+        "message": "={{ $('Normalize Agent Verdict').first().json.slackVipMessage }}",
+        "responseType": "approval",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Create Gmail Draft",
+            "buttonApprovalStyle": "primary",
+            "disapproveLabel": "Skip Deal",
+            "buttonDisapprovalStyle": "secondary"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 24,
+              "resumeUnit": "hours"
+            }
+          },
+          "appendAttribution": false
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000027",
+      "name": "6a. Request Slack Approval (HITL)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        4960,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-approved",
+              "leftValue": "={{ $json.data?.approved }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000028",
+      "name": "Was Outreach Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5200,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $('Normalize Agent Verdict').first().json.outreachSubject }}",
+        "emailType": "text",
+        "message": "={{ $('Normalize Agent Verdict').first().json.outreachBody }}",
+        "options": {}
+      },
+      "id": "20000000-0000-4000-8000-000000000029",
+      "name": "6b. Create Personalized Gmail Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        5440,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('1. Configure Deal-Flow Criteria').first().json.sheetDocumentId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "0",
+          "cachedResultName": "Deals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "Accession Number"
+          ],
+          "value": {
+            "Accession Number": "={{ $('Normalize Agent Verdict').first().json.accessionNumber }}",
+            "Outreach Status": "Draft Created"
+          },
+          "schema": [
+            {
+              "id": "Accession Number",
+              "displayName": "Accession Number",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outreach Status",
+              "displayName": "Outreach Status",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "useAppend": true
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000030",
+      "name": "6c. Mark Draft Created (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5680,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('1. Configure Deal-Flow Criteria').first().json.sheetDocumentId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "0",
+          "cachedResultName": "Deals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "Accession Number"
+          ],
+          "value": {
+            "Accession Number": "={{ $('Normalize Agent Verdict').first().json.accessionNumber }}",
+            "Outreach Status": "Skipped"
+          },
+          "schema": [
+            {
+              "id": "Accession Number",
+              "displayName": "Accession Number",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outreach Status",
+              "displayName": "Outreach Status",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "useAppend": true
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000031",
+      "name": "6d. Mark Deal Skipped (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5440,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('1. Configure Deal-Flow Criteria').first().json.slackDigestChannel }}"
+        },
+        "messageType": "text",
+        "text": "={{ $('Normalize Agent Verdict').first().json.slackQualifiedMessage }}",
+        "otherOptions": {
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "20000000-0000-4000-8000-000000000032",
+      "name": "6e. Post Qualified Signal (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        4960,
+        540
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "20000000-0000-4000-8000-000000000033",
+      "name": "Logged to CRM Only",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4960,
+        720
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "1. Configure Deal-Flow Criteria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8 AM Schedule": {
+      "main": [
+        [
+          {
+            "node": "1. Configure Deal-Flow Criteria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Configure Deal-Flow Criteria": {
+      "main": [
+        [
+          {
+            "node": "2a. Fetch SEC Form D Rounds",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "2b. Read Existing Deals (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2a. Fetch SEC Form D Rounds": {
+      "main": [
+        [
+          {
+            "node": "Filter Valid Form D Rounds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2b. Read Existing Deals (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate Against CRM",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Filter Valid Form D Rounds": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate Against CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate Against CRM": {
+      "main": [
+        [
+          {
+            "node": "Cap Batch Size",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [],
+        [],
+        []
+      ]
+    },
+    "Cap Batch Size": {
+      "main": [
+        [
+          {
+            "node": "Has New Unseen Startups?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New Unseen Startups?": {
+      "main": [
+        [
+          {
+            "node": "Loop Over New Startups",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No New Rounds Today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over New Startups": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Derive Enrichment Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Run Summary": {
+      "main": [
+        [
+          {
+            "node": "7. Post Daily Run Digest (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Derive Enrichment Queries": {
+      "main": [
+        [
+          {
+            "node": "Merge Startup Signals",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "3a. Check Live ATS Hiring Signals",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "3b. Check Hacker News Buzz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3a. Check Live ATS Hiring Signals": {
+      "main": [
+        [
+          {
+            "node": "Merge Startup Signals",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "3b. Check Hacker News Buzz": {
+      "main": [
+        [
+          {
+            "node": "Aggregate HN Stories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate HN Stories": {
+      "main": [
+        [
+          {
+            "node": "Merge Startup Signals",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge Startup Signals": {
+      "main": [
+        [
+          {
+            "node": "Assemble Unified Startup Dossier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Unified Startup Dossier": {
+      "main": [
+        [
+          {
+            "node": "4. Deal Intelligence AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "4. Deal Intelligence AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "4. Deal Intelligence AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SEC Filing Detail Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "4. Deal Intelligence AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Deal Intelligence AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Normalize Agent Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Agent Verdict": {
+      "main": [
+        [
+          {
+            "node": "5. Upsert Startup to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Upsert Startup to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Route by Deal Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Deal Tier": {
+      "main": [
+        [
+          {
+            "node": "6a. Request Slack Approval (HITL)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "6e. Post Qualified Signal (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Logged to CRM Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6a. Request Slack Approval (HITL)": {
+      "main": [
+        [
+          {
+            "node": "Was Outreach Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was Outreach Approved?": {
+      "main": [
+        [
+          {
+            "node": "6b. Create Personalized Gmail Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "6d. Mark Deal Skipped (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6b. Create Personalized Gmail Draft": {
+      "main": [
+        [
+          {
+            "node": "6c. Mark Draft Created (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6c. Mark Draft Created (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Loop Over New Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6d. Mark Deal Skipped (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Loop Over New Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6e. Post Qualified Signal (Slack)": {
+      "main": [
+        [
+          {
+            "node": "Loop Over New Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Logged to CRM Only": {
+      "main": [
+        [
+          {
+            "node": "Loop Over New Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

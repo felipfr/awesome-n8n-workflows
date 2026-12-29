@@ -1,0 +1,100 @@
+{
+  "name": "Global B2B Compliance: BCB PTAX FX, EU VIES VAT & US Federal Register",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "trigger-manual",
+      "name": "Manual Compliance Run",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/D38qmpKHwbjgfkySR/run-sync-get-dataset-items",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "token",
+              "value": "={{ $env.APIFY_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"mode\": \"all\",\n  \"ptaxCurrency\": \"USD\",\n  \"vatNumbers\": [\"IE6388047V\", \"EL094014201\"],\n  \"federalRegisterQuery\": \"tariff customs Section 301\",\n  \"maxItems\": 10\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "apify-compliance-actor",
+      "name": "Run Global B2B Compliance Actor (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 180]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?@moeda='USD'&@dataInicial='12-01-2026'&@dataFinalCotacao='12-09-2026'&$top=5&$format=json",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "direct-bcb-ptax",
+      "name": "Brazil BCB PTAX OData (Direct)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"countryCode\": \"IE\",\n  \"vatNumber\": \"6388047V\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "direct-eu-vies",
+      "name": "EU VIES VAT Check (Direct)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 500]
+    }
+  ],
+
+  "connections": {
+    "Manual Compliance Run": {
+      "main": [
+        [
+          {
+            "node": "Run Global B2B Compliance Actor (Apify)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Brazil BCB PTAX OData (Direct)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "EU VIES VAT Check (Direct)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupRequired": false
+  }
+}

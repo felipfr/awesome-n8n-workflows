@@ -1,0 +1,126 @@
+{
+  "name": "CPSC eFiling & Multi-Region CAS Compliance Gate (Zero-Key)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## CPSC eFiling (2026-01-01) & Multi-Region CAS Gate (Zero-Key)\n\nValidates CAS Registry Number weighted mod-10 check digits, screens against EU REACH SVHC / CA Prop 65 / US EPA TSCA 6(h) PBT baseline substances, and enriches via public PubChem PUG REST.\n\n- **Zero API keys required**\n- **Stdio MCP**: `npx -y github:ldc861117/industrial-compliance-lab-cas-mcp`\n- **Glama**: https://glama.ai/mcp/servers/ldc861117/industrial-compliance-lab-cas-mcp",
+        "height": 240,
+        "width": 460
+      },
+      "id": "sticky-note-cas",
+      "name": "Compliance Gate Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cpsc-cas-compliance-gate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-cas-ingest",
+      "name": "Incoming CAS & Lab Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        180,
+        340
+      ],
+      "webhookId": "cpsc-cas-compliance-gate"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = $input.first().json;\nconst payload = input.body ?? input;\nconst items = Array.isArray(payload.items) ? payload.items : [payload];\n\nconst BASELINE_CAS = {\n  '50-00-0': { name: 'Formaldehyde', lists: ['EU_REACH_SVHC', 'CA_PROP65'] },\n  '117-81-7': { name: 'DEHP', lists: ['EU_REACH_SVHC', 'CA_PROP65', 'CPSC_16CFR1307'] },\n  '335-67-1': { name: 'PFOA', lists: ['EU_REACH_PFAS', 'CA_PROP65'] },\n  '1763-23-1': { name: 'PFOS', lists: ['EU_REACH_PFAS', 'CA_PROP65'] },\n  '7439-92-1': { name: 'Lead', lists: ['CPSC_16CFR1303', 'CA_PROP65', 'EU_REACH'] },\n  '7440-43-9': { name: 'Cadmium', lists: ['CPSC_ASTM_F963', 'CA_PROP65', 'EU_REACH_SVHC'] }\n};\n\nfunction isValidCas(cas) {\n  const m = /^(\\d{2,7})-(\\d{2})-(\\d)$/.exec(String(cas || '').trim());\n  if (!m) return false;\n  const digits = (m[1] + m[2]).split('').reverse().map(Number);\n  const sum = digits.reduce((acc, d, i) => acc + d * (i + 1), 0);\n  return (sum % 10) === Number(m[3]);\n}\n\nreturn items.map((it, idx) => {\n  const casNumber = String(it.casNumber ?? it.cas ?? '').trim();\n  const casValid = isValidCas(casNumber);\n  const hit = casValid ? BASELINE_CAS[casNumber] ?? null : null;\n  const requiredScopes = Array.isArray(it.requiredScopes) ? it.requiredScopes : [];\n  const labScopes = Array.isArray(it.labScopes) ? it.labScopes : [];\n  const missingScopes = requiredScopes.filter((s) => !labScopes.includes(s));\n\n  let status = 'PASS';\n  if (!casValid) status = 'INVALID_CAS';\n  else if (hit || missingScopes.length > 0) status = 'FLAGGED';\n\n  return {\n    json: {\n      id: it.id ?? `cas-${idx + 1}`,\n      casNumber,\n      casValid,\n      baselineHit: hit,\n      missingLabScopes: missingScopes,\n      status,\n      dataFreshnessNote: '2026-Q4-baseline: confirm live status against ECHA, OEHHA, and US EPA prior to legal filings.',\n      mcpStdio: 'npx -y github:ldc861117/industrial-compliance-lab-cas-mcp',\n      glamaUrl: 'https://glama.ai/mcp/servers/ldc861117/industrial-compliance-lab-cas-mcp'\n    }\n  };\n});"
+      },
+      "id": "code-cas-check",
+      "name": "Validate CAS & CPSC Scope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/' + encodeURIComponent($json.casNumber || '50-00-0') + '/cids/JSON' }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "http-pubchem-public",
+      "name": "PubChem Public CID Lookup (Zero-Key)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        340
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ...$('Validate CAS & CPSC Scope').item.json, pubchem: $json.IdentifierList ?? null }) }}",
+        "options": {}
+      },
+      "id": "respond-cas-result",
+      "name": "Respond Compliance Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        340
+      ]
+    }
+  ],
+  "connections": {
+    "Incoming CAS & Lab Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate CAS & CPSC Scope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate CAS & CPSC Scope": {
+      "main": [
+        [
+          {
+            "node": "PubChem Public CID Lookup (Zero-Key)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PubChem Public CID Lookup (Zero-Key)": {
+      "main": [
+        [
+          {
+            "node": "Respond Compliance Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

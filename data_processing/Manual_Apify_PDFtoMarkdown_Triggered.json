@@ -1,0 +1,215 @@
+{
+  "name": "Turn English and Russian PDFs into Markdown chunks with page citations",
+  "nodes": [
+    {
+      "id": "f45d5406-e90a-46d5-9514-c22b864da001",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        120
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f45d5406-e90a-46d5-9514-c22b864da002",
+      "name": "Choose PDF and pages",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        230,
+        120
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f45d5406-e90a-46d5-9514-c22b864da021",
+              "name": "pdfUrl",
+              "value": "demo",
+              "type": "string"
+            },
+            {
+              "id": "f45d5406-e90a-46d5-9514-c22b864da022",
+              "name": "documentId",
+              "value": "packing-list-demo",
+              "type": "string"
+            },
+            {
+              "id": "f45d5406-e90a-46d5-9514-c22b864da023",
+              "name": "pages",
+              "value": "1-2",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f45d5406-e90a-46d5-9514-c22b864da003",
+      "name": "Prepare PDF request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const config = $input.first().json;\nconst documentId = String(config.documentId ?? '').trim();\nconst pdfUrl = String(config.pdfUrl ?? '').trim();\nconst pages = String(config.pages ?? '').trim();\nif (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(documentId)) {\n  throw new Error('Use a 1–64 character documentId starting with a letter or digit. Hyphens and underscores are allowed.');\n}\nif (pdfUrl !== 'demo') {\n  if (documentId === 'packing-list-demo') {\n    throw new Error('Give your own PDF a new documentId before running it.');\n  }\n  if (!/^https:\\/\\/[a-zA-Z0-9.-]+(?::443)?\\/[^\\s?#\\\\]+$/.test(pdfUrl)) {\n    throw new Error('Enter a direct public HTTPS file URL without credentials, query strings or fragments.');\n  }\n}\nif (!pages || pages.length > 512) throw new Error('Select up to ten pages, for example 1,3-5.');\nconst selection = new Set();\nfor (const part of pages.split(',')) {\n  const match = /^([1-9]\\d{0,3})(?:\\s*-\\s*([1-9]\\d{0,3}))?$/.exec(part.trim());\n  if (!match) throw new Error('Use positive page numbers or ranges, for example 1,3-5.');\n  const start = Number(match[1]);\n  const end = Number(match[2] ?? match[1]);\n  if (end < start || end > 2000) throw new Error('Use ascending ranges within pages 1 through 2000.');\n  for (let page = start; page <= end; page++) {\n    selection.add(page);\n    if (selection.size > 10) throw new Error('Process at most 10 pages per run to stay within the $0.03 cap.');\n  }\n}\nconst requested = Array.from(selection).sort((a, b) => a - b);\nif (pdfUrl === 'demo' && requested.some(page => page > 2)) throw new Error('The demo contains only pages 1 and 2.');\nconst request = { pdfUrl, pages: requested.join(','), mode: 'auto', language: 'eng+rus' };\nreturn [{ json: { documentId, requested, request } }];"
+      }
+    },
+    {
+      "id": "f45d5406-e90a-46d5-9514-c22b864da004",
+      "name": "Extract pages with Apify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        710,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/actors/mndgns~pdf-text-ocr-pages/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "maxTotalChargeUsd",
+              "value": "0.03"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "fields",
+              "value": "page,method,text"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.request }}",
+        "options": {
+          "timeout": 310000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "f45d5406-e90a-46d5-9514-c22b864da005",
+      "name": "Build Markdown chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { documentId, requested } = $('Prepare PDF request').first().json;\nconst response = $input.first().json;\nif (!Array.isArray(response.body)) throw new Error('Expected the Apify dataset as a JSON array in the HTTP response body.');\n\n// Check completeness before any page can reach a downstream index.\nconst rows = new Map();\nfor (const row of response.body) {\n  if (!row || !requested.includes(row.page) || !['native', 'ocr'].includes(row.method) ||\n      typeof row.text !== 'string' || !row.text.trim()) {\n    throw new Error('Apify returned an unexpected page, extraction method or text value. Inspect the run before indexing.');\n  }\n  if (rows.has(row.page)) throw new Error('Duplicate page ' + row.page + ' in the extraction response.');\n  rows.set(row.page, row);\n}\nconst missing = requested.filter(page => !rows.has(page));\nif (missing.length) {\n  throw new Error('Missing pages: ' + missing.join(', ') + '. Check the Apify OUTPUT record for skipped or pending pages. Narrow the selection before retrying.');\n}\n\n// Split on paragraph, line or word boundaries when possible. Never cross pages.\nfunction splitText(text) {\n  const max = 1200;\n  const chars = Array.from(text.replace(/\\r\\n?/g, '\\n').trim());\n  const parts = [];\n  for (let start = 0; start < chars.length;) {\n    let end = Math.min(start + max, chars.length);\n    if (end < chars.length) {\n      const floor = start + Math.floor(max * 0.6);\n      let word = 0, line = 0, paragraph = 0;\n      for (let i = end - 1; i >= floor; i--) {\n        if (!word && /\\s/u.test(chars[i])) word = i + 1;\n        if (chars[i] === '\\n') {\n          if (!line) line = i + 1;\n          if (chars[i - 1] === '\\n') {\n            paragraph = i + 1;\n            break;\n          }\n        }\n      }\n      end = paragraph || line || word || end;\n    }\n    const part = chars.slice(start, end).join('').trim();\n    if (part) parts.push(part);\n    start = end;\n  }\n  return parts;\n}\n\nconst output = [];\nfor (const page of requested) {\n  const row = rows.get(page);\n  const parts = splitText(row.text);\n  for (const [index, text] of parts.entries()) {\n    const chunkNumber = index + 1;\n    const chunkId = documentId + ':p' + page + ':c' + chunkNumber;\n    const citation = documentId + ' · page ' + page + ' · part ' + chunkNumber + '/' + parts.length;\n    // Indent source text as literal Markdown so PDF links and HTML remain text.\n    const markdown = '## ' + citation + '\\n\\n' + text.split('\\n').map(line => '    ' + line).join('\\n');\n    output.push({\n      json: {\n        documentId, chunkId, page, method: row.method, chunkNumber,\n        chunksOnPage: parts.length, citation, text, markdown\n      },\n      pairedItem: { item: 0 }\n    });\n  }\n}\nreturn output;"
+      }
+    },
+    {
+      "id": "f45d5406-e90a-46d5-9514-c22b864da006",
+      "name": "Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -180
+      ],
+      "parameters": {
+        "width": 610,
+        "height": 230,
+        "color": 5,
+        "content": "## PDF to Markdown with page citations\n1. Select your Header Auth credential in **Extract pages with Apify**. Use the Authorization header and a Bearer token.\n2. Run manually to read one digital page and one scan. The demo costs **$0.006** at $0.003 per readable page. Each run is capped at $0.03.\n3. Replace demo, documentId and pages in **Choose PDF and pages** to use a public HTTPS PDF."
+      }
+    },
+    {
+      "id": "f45d5406-e90a-46d5-9514-c22b864da007",
+      "name": "Using the result",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        600,
+        -180
+      ],
+      "parameters": {
+        "width": 610,
+        "height": 230,
+        "color": 7,
+        "content": "## Send complete pages to a knowledge base\nInspect **Build Markdown chunks**. Use text for search and markdown for display. Keep chunkId as the record key and citation as the source reference.\n\nA missing page stops the workflow before export. Check OUTPUT in Apify before retrying. Each new execution can incur another charge."
+      }
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Choose PDF and pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose PDF and pages": {
+      "main": [
+        [
+          {
+            "node": "Prepare PDF request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare PDF request": {
+      "main": [
+        [
+          {
+            "node": "Extract pages with Apify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract pages with Apify": {
+      "main": [
+        [
+          {
+            "node": "Build Markdown chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}

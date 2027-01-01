@@ -1,0 +1,132 @@
+{
+ "name": "Webhook dedupe (free) - drop duplicate deliveries",
+ "nodes": [
+  {
+   "parameters": {
+    "content": "## Webhook dedupe, free version\n\nProvider retries the same event? This drops the second delivery before your write runs.\n\n**Flow:** Webhook (POST) answers immediately, Normalize takes `event_id` (or `id`), Remove Duplicates keeps the ids it has seen across executions, and only new ids reach the ack.\n\n**Behaviour you should know:** a duplicate gets a 200 with an empty body, because the item is dropped before the respond node. If your sender needs a body on duplicates, add a second path.\n\n**Free version:** no retry, no dead-letter queue, and the seen-ids live in the workflow's static data, so re-importing or moving instances resets them.\n\nFull pack (retry 4x with backoff + dead-letter queue + replay): https://tilalcreative.gumroad.com/l/enqfyg",
+    "height": 260,
+    "width": 480
+   },
+   "name": "Read me first",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -40,
+    -180
+   ]
+  },
+  {
+   "parameters": {
+    "httpMethod": "POST",
+    "path": "dedupe",
+    "responseMode": "responseNode",
+    "options": {}
+   },
+   "name": "Webhook",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "webhookId": "33333333-4444-5555-6666-777777777777"
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "a1",
+       "name": "event_id",
+       "value": "={{ $json.body.id || $json.body.event_id }}",
+       "type": "string"
+      },
+      {
+       "id": "a2",
+       "name": "received_at",
+       "value": "={{ $now.toISO() }}",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "name": "Normalize payload",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.4,
+   "position": [
+    220,
+    0
+   ]
+  },
+  {
+   "parameters": {
+    "operation": "removeItemsSeenInPreviousExecutions",
+    "logic": "removeItemsWithAlreadySeenKeyValues",
+    "dedupeValue": "={{ $json.event_id }}",
+    "options": {}
+   },
+   "name": "Drop duplicates",
+   "type": "n8n-nodes-base.removeDuplicates",
+   "typeVersion": 2,
+   "position": [
+    440,
+    0
+   ]
+  },
+  {
+   "parameters": {
+    "respondWith": "json",
+    "responseBody": "={\"ok\":true,\"event_id\":\"{{ $json.event_id }}\"}",
+    "options": {}
+   },
+   "name": "Ack 200",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.1,
+   "position": [
+    660,
+    0
+   ]
+  }
+ ],
+ "connections": {
+  "Webhook": {
+   "main": [
+    [
+     {
+      "node": "Normalize payload",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Normalize payload": {
+   "main": [
+    [
+     {
+      "node": "Drop duplicates",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Drop duplicates": {
+   "main": [
+    [
+     {
+      "node": "Ack 200",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ },
+ "active": false,
+ "pinData": {}
+}
